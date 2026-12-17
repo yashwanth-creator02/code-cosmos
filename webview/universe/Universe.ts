@@ -171,8 +171,8 @@ export class Universe {
   private focusedFileId: string | null = null;
   /** Default camera position for resetting. */
   private defaultCameraPosition = new THREE.Vector3(0, 0, 1200);
-  /** The central core mesh of the universe. */
-  private centralCore: THREE.Mesh | null = null;
+  /** The central core meshes of each workspace galaxy. */
+  private centralCores: THREE.Mesh[] = [];
   /** List of objects at the center of the universe. */
   private centralObjects: THREE.Object3D[] = [];
   /** Whether the universe is in spacecraft pilot mode. */
@@ -202,6 +202,8 @@ export class Universe {
   private readonly LABEL_SHOW_DISTANCE = 150;
   /** Timestamp of the last mouse move event. */
   private lastMouseMoveTime = 0;
+  /** Scratch vector reused when computing dependency-line control points. */
+  private readonly tmpControlHint = new THREE.Vector3();
   /** Current visual and performance settings. */
   private settings: SettingsState = { ...DEFAULT_SETTINGS };
   /** Points object for background stars. */
@@ -456,9 +458,9 @@ export class Universe {
     this.lines.forEach((line) => this.disposeSceneObject(line.line));
     this.planetLabels.forEach((label) => this.disposeSceneObject(label));
     this.centralObjects.forEach((object) => this.disposeSceneObject(object));
-    this.uncommittedRings.forEach((r) => this.scene.remove(r));
-    this.compressionRings.forEach((r) => this.scene.remove(r));
-    this.selectionHighlights.forEach((r) => this.scene.remove(r));
+    this.disposeRingMap(this.uncommittedRings);
+    this.disposeRingMap(this.compressionRings);
+    this.disposeRingMap(this.selectionHighlights);
     this.clearPathTrace(false);
 
     this.stars.clear();
@@ -469,7 +471,7 @@ export class Universe {
     this.lines = [];
     this.planetLabels.clear();
     this.centralObjects = [];
-    this.centralCore = null;
+    this.centralCores = [];
     this.uncommittedRings.clear();
     this.compressionRings.clear();
     this.selectedPlanetIds.clear();
@@ -499,8 +501,11 @@ export class Universe {
     this.planetInstanceMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.planetInstanceMesh);
 
-    const rootFolder = data.folders[data.rootFolderId];
-    this.addCentralBody(rootFolder);
+    // Each workspace folder is its own galaxy — one central body per root folder,
+    // positioned at that folder's offset.
+    const rootFolders = Object.values(data.folders)
+      .filter((f) => f.parentId === null)
+      .sort((a, b) => a.id.localeCompare(b.id));
 
     let currentInstanceIndex = 0;
     if (data.starTree) {
@@ -515,7 +520,14 @@ export class Universe {
       });
     }
 
-    if (rootFolder) {
+    rootFolders.forEach((rootFolder) => {
+      const center = new THREE.Vector3(
+        rootFolder.offset?.x ?? 0,
+        rootFolder.offset?.y ?? 0,
+        rootFolder.offset?.z ?? 0
+      ).multiplyScalar(spacing);
+      this.addCentralBody(rootFolder, center);
+
       const rootRadius = 80 * spacing;
       rootFolder.fileIds.forEach((fileId, planetIndex) => {
         const file = data.files[fileId];
@@ -523,7 +535,7 @@ export class Universe {
           return;
         }
         const { position, angle, inclination } = this.orbitalPosition(
-          new THREE.Vector3(0, 0, 0),
+          center,
           planetIndex,
           rootFolder.fileIds.length,
           rootRadius
@@ -543,7 +555,7 @@ export class Universe {
         this.instanceToPlanet.set(currentInstanceIndex, fileId);
         this.updateInstance(currentInstanceIndex, position, baseScale, color);
         this.orbitalData.set(fileId, {
-          starPosition: new THREE.Vector3(0, 0, 0),
+          starPosition: center.clone(),
           angle,
           inclination,
           speed: 0.0003 + Math.random() * 0.0001,
@@ -554,7 +566,7 @@ export class Universe {
         }
         currentInstanceIndex++;
       });
-    }
+    });
 
     this.planetInstanceMesh.instanceMatrix.needsUpdate = true;
     if (this.planetInstanceMesh.instanceColor) {
@@ -1297,26 +1309,48 @@ export class Universe {
       }
     });
 
-    this.planets.forEach((planet, id) => {
-      const isConnected = connectedIds.has(id);
-      const color = new THREE.Color(planet.color);
-      if (!isConnected) {
-        color.multiplyScalar(0.1);
-      }
-      this.planetInstanceMesh!.setColorAt(planet.instanceIndex, color);
-    });
-    this.planetInstanceMesh!.instanceColor!.needsUpdate = true;
+    this.applyFocusVisuals(connectedIds, new Set([fileId]));
+  }
 
-    this.stars.forEach((star) => {
-      (star.mesh.material as THREE.MeshStandardMaterial).opacity = 0.05;
-      (star.mesh.material as THREE.MeshStandardMaterial).transparent = true;
+  /**
+   * Applies the focus-mode dimming: planets not in `keptPlanetIds` fade,
+   * only lines touching `lineEndpointIds` stay visible, and stars dim (except
+   * `highlightedStarId` when focusing a star).
+   *
+   * @param keptPlanetIds - File IDs whose planets stay at full color.
+   * @param lineEndpointIds - File IDs that keep their dependency lines visible.
+   * @param highlightedStarId - Optional folder ID whose star stays at full opacity.
+   */
+  private applyFocusVisuals(
+    keptPlanetIds: Set<string>,
+    lineEndpointIds: Set<string>,
+    highlightedStarId?: string
+  ): void {
+    if (this.planetInstanceMesh) {
+      this.planets.forEach((planet, id) => {
+        const color = new THREE.Color(planet.color);
+        if (!keptPlanetIds.has(id)) {
+          color.multiplyScalar(0.1);
+        }
+        this.planetInstanceMesh!.setColorAt(planet.instanceIndex, color);
+      });
+      if (this.planetInstanceMesh.instanceColor) {
+        this.planetInstanceMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    this.stars.forEach((star, id) => {
+      const mat = star.mesh.material as THREE.MeshStandardMaterial;
+      mat.opacity = id === highlightedStarId ? 1 : 0.05;
+      mat.transparent = true;
     });
     this.starLabels.forEach((label) => {
       (label.material as THREE.SpriteMaterial).opacity = 0.05;
     });
     this.lines.forEach((depLine) => {
       const isConnected =
-        depLine.dependency.sourceId === fileId || depLine.dependency.targetId === fileId;
+        lineEndpointIds.has(depLine.dependency.sourceId) ||
+        lineEndpointIds.has(depLine.dependency.targetId);
       depLine.line.visible = isConnected;
       if (isConnected) {
         (depLine.line.material as THREE.LineBasicMaterial).opacity = 0.9;
@@ -1325,18 +1359,22 @@ export class Universe {
   }
 
   /**
-   * Exits focus mode and restores the original visual state.
+   * Restores the pre-focus visuals: planet colors, star/label opacities, and
+   * line opacities. Shared by both focus-exit paths.
    */
-  private exitFocusMode(): void {
-    this.focusedFileId = null;
+  private restoreFocusVisuals(): void {
     const exitBtn = document.getElementById('exit-focus-btn');
     if (exitBtn) {
       exitBtn.style.display = 'none';
     }
-    this.planets.forEach((planet) => {
-      this.planetInstanceMesh!.setColorAt(planet.instanceIndex, new THREE.Color(planet.color));
-    });
-    this.planetInstanceMesh!.instanceColor!.needsUpdate = true;
+    if (this.planetInstanceMesh) {
+      this.planets.forEach((planet) => {
+        this.planetInstanceMesh!.setColorAt(planet.instanceIndex, new THREE.Color(planet.color));
+      });
+      if (this.planetInstanceMesh.instanceColor) {
+        this.planetInstanceMesh.instanceColor.needsUpdate = true;
+      }
+    }
     this.stars.forEach((star) => {
       (star.mesh.material as THREE.MeshStandardMaterial).opacity = 1;
       (star.mesh.material as THREE.MeshStandardMaterial).transparent = false;
@@ -1347,6 +1385,14 @@ export class Universe {
     this.lines.forEach((depLine) => {
       (depLine.line.material as THREE.LineBasicMaterial).opacity = depLine.baseOpacity;
     });
+  }
+
+  /**
+   * Exits focus mode and restores the original visual state.
+   */
+  private exitFocusMode(): void {
+    this.focusedFileId = null;
+    this.restoreFocusVisuals();
     this.applySettingsToScene();
     this.applyGitVisuals();
 
@@ -1847,7 +1893,7 @@ export class Universe {
    *
    * @param rootFolder - The root folder of the workspace.
    */
-  private addCentralBody(rootFolder: CosmosFolder | undefined): void {
+  private addCentralBody(rootFolder: CosmosFolder | undefined, center: THREE.Vector3): void {
     if (!rootFolder) {
       return;
     }
@@ -1862,8 +1908,9 @@ export class Universe {
         transparent: false,
       })
     );
+    core.position.copy(center);
     core.userData = { type: 'central', name: rootFolder.name };
-    this.centralCore = core;
+    this.centralCores.push(core);
     this.centralObjects.push(core);
     this.scene.add(core);
 
@@ -1912,19 +1959,28 @@ export class Universe {
     this.centralObjects.push(corona3);
     this.scene.add(corona3);
 
+    // Position coronas at the galaxy center
+    corona1.position.copy(center);
+    corona2.position.copy(center);
+    corona3.position.copy(center);
+
     // Strong central light
     const centralLight = new THREE.PointLight(0xffcc55, 3.0, 6000);
-    centralLight.position.set(0, 0, 0);
+    centralLight.position.copy(center);
     this.centralObjects.push(centralLight);
     this.scene.add(centralLight);
 
     // Secondary warm rim light
     const rimLight = new THREE.PointLight(0xff8800, 1.5, 3000);
-    rimLight.position.set(0, 0, 0);
+    rimLight.position.copy(center);
     this.centralObjects.push(rimLight);
     this.scene.add(rimLight);
 
-    const label = this.createStarLabel(`⭐ ${rootFolder.name}`, new THREE.Vector3(0, 70, 0), 150);
+    const label = this.createStarLabel(
+      `⭐ ${rootFolder.name}`,
+      center.clone().add(new THREE.Vector3(0, 70, 0)),
+      150
+    );
     this.starLabels.push(label);
     this.scene.add(label);
   }
@@ -1956,9 +2012,9 @@ export class Universe {
     const pillH = 44;
     const pillX = (canvas.width - pillW) / 2;
     const pillY = (canvas.height - pillH) / 2;
-    const radius = pillH / 2;
+    const radius = 6;
 
-    // Draw pill background
+    // Draw rounded-rect background
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.beginPath();
     ctx.moveTo(pillX + radius, pillY);
@@ -2146,12 +2202,12 @@ export class Universe {
     }
 
     if (this.settings.enableAnimation) {
-      if (this.centralCore) {
-        this.centralCore.rotation.y += 0.0004;
-        this.centralCore.rotation.x += 0.00015;
+      this.centralCores.forEach((core) => {
+        core.rotation.y += 0.0004;
+        core.rotation.x += 0.00015;
         const pulse = 0.9 + Math.sin(Date.now() * 0.0008) * 0.3;
-        (this.centralCore.material as THREE.MeshStandardMaterial).emissiveIntensity = pulse;
-      }
+        (core.material as THREE.MeshStandardMaterial).emissiveIntensity = pulse;
+      });
 
       this.orbitalData.forEach((orbital, fileId) => {
         const planet = this.planets.get(fileId);
@@ -2175,21 +2231,6 @@ export class Universe {
 
       // Dependency lines follow planet positions
       this.updateDependencyLines();
-
-      // Fix: all rings must follow their planet as it orbits.
-      // Previously rings used cached positions and drifted away from moving planets.
-      this.uncommittedRings.forEach((ring, fileId) => {
-        const p = this.planets.get(fileId);
-        if (p) ring.position.copy(p.position);
-      });
-      this.compressionRings.forEach((ring, fileId) => {
-        const p = this.planets.get(fileId);
-        if (p) ring.position.copy(p.position);
-      });
-      this.selectionHighlights.forEach((ring, fileId) => {
-        const p = this.planets.get(fileId);
-        if (p) ring.position.copy(p.position);
-      });
 
       // Fix: camera tracks the focused planet during orbital motion.
       // Without this the camera stays fixed while the focused planet orbits away.
@@ -2235,32 +2276,11 @@ export class Universe {
     // block above when animation is on; here we update orientation for all rings
     // so they face correctly even when animation is off.
     const ringPulse = 0.6 + Math.sin(Date.now() * 0.005) * 0.3;
-    this.uncommittedRings.forEach((ring, fileId) => {
-      const p = this.planets.get(fileId);
-      if (p) {
-        ring.position.copy(p.position);
-      }
-      ring.quaternion.copy(this.camera.quaternion);
-      (ring.material as THREE.MeshBasicMaterial).opacity = ringPulse;
-    });
+    this.updatePlanetRings(this.uncommittedRings, ringPulse);
     const compressPulse = 0.3 + Math.sin(Date.now() * 0.002) * 0.15;
-    this.compressionRings.forEach((ring, fileId) => {
-      const p = this.planets.get(fileId);
-      if (p) {
-        ring.position.copy(p.position);
-      }
-      ring.quaternion.copy(this.camera.quaternion);
-      (ring.material as THREE.MeshBasicMaterial).opacity = compressPulse;
-    });
+    this.updatePlanetRings(this.compressionRings, compressPulse);
     const selectionPulse = 0.7 + Math.sin(Date.now() * 0.004) * 0.2;
-    this.selectionHighlights.forEach((ring, fileId) => {
-      const p = this.planets.get(fileId);
-      if (p) {
-        ring.position.copy(p.position);
-      }
-      ring.quaternion.copy(this.camera.quaternion);
-      (ring.material as THREE.MeshBasicMaterial).opacity = selectionPulse;
-    });
+    this.updatePlanetRings(this.selectionHighlights, selectionPulse);
 
     this.renderer.render(this.scene, this.camera);
     this.drawMinimap();
@@ -2278,17 +2298,18 @@ export class Universe {
       }
       const sourceFolderId = s.file.folderId;
       const targetFolderId = t.file.folderId;
+      const scratch = this.tmpControlHint;
       let controlHint: THREE.Vector3 | undefined;
       if (sourceFolderId === targetFolderId) {
         const star = this.stars.get(sourceFolderId);
         if (star) {
-          controlHint = star.mesh.position.clone();
+          controlHint = scratch.copy(star.mesh.position);
         }
       } else {
         const sourceStar = this.stars.get(sourceFolderId);
         const targetStar = this.stars.get(targetFolderId);
         if (sourceStar && targetStar) {
-          controlHint = new THREE.Vector3()
+          controlHint = scratch
             .addVectors(sourceStar.mesh.position, targetStar.mesh.position)
             .multiplyScalar(0.5);
         }
@@ -2609,19 +2630,16 @@ export class Universe {
       return;
     }
     // Gold ring — distinct from orange (uncommitted) and cyan (compression)
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(planet.baseScale * 2.8, planet.baseScale * 3.3, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0xffd700,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-      })
+    this.addRing(
+      this.selectionHighlights,
+      fileId,
+      planet.baseScale * 2.8,
+      planet.baseScale * 3.3,
+      0xffd700,
+      0.85,
+      32,
+      planet.position
     );
-    ring.position.copy(planet.position);
-    ring.quaternion.copy(this.camera.quaternion);
-    this.selectionHighlights.set(fileId, ring);
-    this.scene.add(ring);
   }
 
   /**
@@ -3363,9 +3381,9 @@ export class Universe {
     const pillH = 34;
     const pillX = (canvas.width - pillW) / 2;
     const pillY = (canvas.height - pillH) / 2;
-    const radius = pillH / 2;
+    const radius = 6;
 
-    // Pill background
+    // Rounded-rect background
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.beginPath();
     ctx.moveTo(pillX + radius, pillY);
@@ -3448,25 +3466,7 @@ export class Universe {
       legend.style.display = this.settings.showLegend ? 'block' : 'none';
     }
     this.lines.forEach((depLine) => {
-      const layer = depLine.dependency.layer;
-      let visible = true;
-      if (layer === DependencyLayer.DIRECT && !this.settings.showDirectLines) {
-        visible = false;
-      }
-      if (layer === DependencyLayer.INDIRECT && !this.settings.showIndirectLines) {
-        visible = false;
-      }
-      if (
-        (layer === DependencyLayer.LAYER3_SHARED_DEPENDENT ||
-          layer === DependencyLayer.LAYER3_SHARED_DEPENDENCY) &&
-        !this.settings.showLayer3Lines
-      ) {
-        visible = false;
-      }
-      if (layer === DependencyLayer.CIRCULAR && !this.settings.showCircularLines) {
-        visible = false;
-      }
-      depLine.line.visible = visible;
+      depLine.line.visible = this.isLineVisible(depLine);
     });
     const minimapBtn = document.getElementById('minimap-btn');
     if (this.settings.showMinimap && !this.minimapVisible) {
@@ -3635,31 +3635,7 @@ export class Universe {
       return;
     }
     const folderFileIds = new Set(folder.fileIds);
-    this.planets.forEach((planet, fileId) => {
-      const isConnected = folderFileIds.has(fileId);
-      const color = new THREE.Color(planet.color);
-      if (!isConnected) {
-        color.multiplyScalar(0.1);
-      }
-      this.planetInstanceMesh!.setColorAt(planet.instanceIndex, color);
-    });
-    this.planetInstanceMesh!.instanceColor!.needsUpdate = true;
-    this.stars.forEach((star, id) => {
-      (star.mesh.material as THREE.MeshStandardMaterial).opacity = id === folderId ? 1 : 0.05;
-      (star.mesh.material as THREE.MeshStandardMaterial).transparent = true;
-    });
-    this.starLabels.forEach((label) => {
-      (label.material as THREE.SpriteMaterial).opacity = 0.05;
-    });
-    this.lines.forEach((depLine) => {
-      const isConnected =
-        folderFileIds.has(depLine.dependency.sourceId) ||
-        folderFileIds.has(depLine.dependency.targetId);
-      depLine.line.visible = isConnected;
-      if (isConnected) {
-        (depLine.line.material as THREE.LineBasicMaterial).opacity = 0.9;
-      }
-    });
+    this.applyFocusVisuals(folderFileIds, folderFileIds, folderId);
   }
 
   /**
@@ -3667,24 +3643,7 @@ export class Universe {
    */
   private exitStarFocusMode(): void {
     this.focusedStarId = null;
-    const exitBtn = document.getElementById('exit-focus-btn');
-    if (exitBtn) {
-      exitBtn.style.display = 'none';
-    }
-    this.planets.forEach((planet) => {
-      this.planetInstanceMesh!.setColorAt(planet.instanceIndex, new THREE.Color(planet.color));
-    });
-    this.planetInstanceMesh!.instanceColor!.needsUpdate = true;
-    this.stars.forEach((star) => {
-      (star.mesh.material as THREE.MeshStandardMaterial).opacity = 1;
-      (star.mesh.material as THREE.MeshStandardMaterial).transparent = false;
-    });
-    this.starLabels.forEach((label) => {
-      (label.material as THREE.SpriteMaterial).opacity = 1;
-    });
-    this.lines.forEach((depLine) => {
-      (depLine.line.material as THREE.LineBasicMaterial).opacity = depLine.baseOpacity;
-    });
+    this.restoreFocusVisuals();
     this.applySettingsToScene();
   }
 
@@ -3770,6 +3729,30 @@ export class Universe {
     });
   }
 
+  /**
+   * Whether a dependency line should currently be shown: its layer is enabled
+   * in settings and both endpoint planets pass the extension filter.
+   *
+   * @param depLine - The dependency line to evaluate.
+   * @returns True if the line should be visible.
+   */
+  private isLineVisible(depLine: DependencyLine): boolean {
+    const layer = depLine.dependency.layer;
+    const layerHidden =
+      (layer === DependencyLayer.DIRECT && !this.settings.showDirectLines) ||
+      (layer === DependencyLayer.INDIRECT && !this.settings.showIndirectLines) ||
+      ((layer === DependencyLayer.LAYER3_SHARED_DEPENDENT ||
+        layer === DependencyLayer.LAYER3_SHARED_DEPENDENCY) &&
+        !this.settings.showLayer3Lines) ||
+      (layer === DependencyLayer.CIRCULAR && !this.settings.showCircularLines);
+    if (layerHidden) {
+      return false;
+    }
+    const sourceVisible = this.planets.get(depLine.dependency.sourceId)?.visible ?? true;
+    const targetVisible = this.planets.get(depLine.dependency.targetId)?.visible ?? true;
+    return sourceVisible && targetVisible;
+  }
+
   private applyFilter(): void {
     this.planets.forEach((planet, fileId) => {
       const file = this.data?.files[fileId];
@@ -3784,9 +3767,7 @@ export class Universe {
       this.planetInstanceMesh.instanceMatrix.needsUpdate = true;
     }
     this.lines.forEach((depLine) => {
-      const sourceVisible = this.planets.get(depLine.dependency.sourceId)?.visible ?? false;
-      const targetVisible = this.planets.get(depLine.dependency.targetId)?.visible ?? false;
-      depLine.line.visible = sourceVisible && targetVisible;
+      depLine.line.visible = this.isLineVisible(depLine);
     });
   }
 
@@ -3867,42 +3848,102 @@ export class Universe {
     }
   }
 
-  private addCompressionRing(fileId: string, position: THREE.Vector3, planetScale: number): void {
-    if (this.compressionRings.has(fileId)) {
+  /**
+   * Adds a camera-facing ring to a planet's ring map, if that planet has none.
+   *
+   * @param map - The ring map to insert into.
+   * @param fileId - The planet's file ID.
+   * @param inner - Inner radius (already scaled).
+   * @param outer - Outer radius (already scaled).
+   * @param color - Ring color.
+   * @param opacity - Base opacity.
+   * @param segments - Ring curve segments.
+   * @param position - Initial position.
+   */
+  private addRing(
+    map: Map<string, THREE.Mesh>,
+    fileId: string,
+    inner: number,
+    outer: number,
+    color: number,
+    opacity: number,
+    segments: number,
+    position: THREE.Vector3
+  ): void {
+    if (map.has(fileId)) {
       return;
     }
-    // A thin pulsing band — distinct from uncommitted ring (orange).
-    // Cyan color signals "this planet is rendered smaller than its true size."
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(planetScale * 2.4, planetScale * 2.7, 32),
+      new THREE.RingGeometry(inner, outer, segments),
       new THREE.MeshBasicMaterial({
-        color: 0x00e5ff,
+        color,
         transparent: true,
-        opacity: 0.45,
+        opacity,
         side: THREE.DoubleSide,
       })
     );
     ring.position.copy(position);
-    this.compressionRings.set(fileId, ring);
+    map.set(fileId, ring);
     this.scene.add(ring);
   }
 
-  private addUncommittedRing(fileId: string, position: THREE.Vector3, planetScale: number): void {
-    if (this.uncommittedRings.has(fileId)) {
-      return;
-    }
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(2.2 * planetScale, 2.8 * planetScale, 16),
-      new THREE.MeshBasicMaterial({
-        color: 0xff8c00,
-        transparent: true,
-        opacity: 0.8,
-        side: THREE.DoubleSide,
-      })
+  /**
+   * Per-frame update for a ring map: follow the planet, face the camera, pulse opacity.
+   *
+   * @param map - The ring map to update.
+   * @param opacity - Opacity for this frame.
+   */
+  private updatePlanetRings(map: Map<string, THREE.Mesh>, opacity: number): void {
+    map.forEach((ring, fileId) => {
+      const p = this.planets.get(fileId);
+      if (p) {
+        ring.position.copy(p.position);
+      }
+      ring.quaternion.copy(this.camera.quaternion);
+      (ring.material as THREE.MeshBasicMaterial).opacity = opacity;
+    });
+  }
+
+  /**
+   * Removes and disposes every ring in a ring map.
+   *
+   * @param map - The ring map to dispose.
+   */
+  private disposeRingMap(map: Map<string, THREE.Mesh>): void {
+    map.forEach((ring) => {
+      this.scene.remove(ring);
+      (ring.material as THREE.MeshBasicMaterial).dispose();
+      ring.geometry.dispose();
+    });
+    map.clear();
+  }
+
+  private addCompressionRing(fileId: string, position: THREE.Vector3, planetScale: number): void {
+    // A thin pulsing band — distinct from uncommitted ring (orange).
+    // Cyan color signals "this planet is rendered smaller than its true size."
+    this.addRing(
+      this.compressionRings,
+      fileId,
+      planetScale * 2.4,
+      planetScale * 2.7,
+      0x00e5ff,
+      0.45,
+      32,
+      position
     );
-    ring.position.copy(position);
-    this.uncommittedRings.set(fileId, ring);
-    this.scene.add(ring);
+  }
+
+  private addUncommittedRing(fileId: string, position: THREE.Vector3, planetScale: number): void {
+    this.addRing(
+      this.uncommittedRings,
+      fileId,
+      2.2 * planetScale,
+      2.8 * planetScale,
+      0xff8c00,
+      0.8,
+      16,
+      position
+    );
   }
 
   private initExitFocusButton(): void {
@@ -3978,9 +4019,13 @@ export class Universe {
     // Derive repo name from the workspace root keys in CosmosData.
     // workspaceRoots is a Record<name, path> — we take the first key as the
     // display name. Falls back to "Repository" if unavailable.
-    const repoName = this.data
-      ? (Object.keys(this.data.workspaceRoots)[0] ?? 'Repository')
-      : 'Repository';
+    const rootNames = Object.keys(this.data?.workspaceRoots ?? {});
+    const repoName =
+      rootNames.length === 0
+        ? 'Repository'
+        : rootNames.length === 1
+          ? rootNames[0]
+          : `${rootNames[0]} +${rootNames.length - 1}`;
 
     if (repoEl) {
       repoEl.textContent = repoName;

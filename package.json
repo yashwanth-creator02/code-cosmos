@@ -92,6 +92,7 @@
     "pretest": "npm run typecheck && npm run compile && npm run lint",
     "lint": "eslint src ",
     "test": "vscode-test",
+    "test:unit": "vitest run",
     "build:webview": "vite build",
     "watch:webview": "vite build --watch",
     "format": "prettier --write .",

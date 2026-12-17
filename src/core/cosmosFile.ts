@@ -6,7 +6,7 @@
 //   - Lives at <workspaceRoot>/.cosmos
 //   - Always gitignored (we add it automatically if .gitignore exists)
 //   - Two-file system: .cosmos (preferences) and .cosmos.cache (derived data)
-//   - .cosmos stores ONLY user preferences and spatial overrides — never source data
+//   - .cosmos stores ONLY user preferences — never source data
 //   - Source of truth (dependency graph, git metadata) is always re-derived from codebase
 //   - If .cosmos is missing or corrupt, silently falls back to defaults — never blocks launch
 //
@@ -19,6 +19,7 @@ import { logger } from '../utils/logger';
 
 const SCHEMA_VERSION = 1;
 const COSMOS_FILENAME = '.cosmos';
+const CACHE_FILENAME = '.cosmos.cache';
 const GITIGNORE_FILENAME = '.gitignore';
 
 // ---------------------------------------------------------------------------
@@ -41,12 +42,6 @@ export interface CosmosFileData {
 
   /** Camera bookmarks and navigation history */
   navigation: NavigationData;
-
-  /**
-   * Manual spatial overrides for planets/stars.
-   * Keys are relative paths (IDs), values are 3D offset deltas.
-   */
-  spatialOverrides: Record<string, { offsetX: number; offsetY: number; offsetZ: number }>;
 }
 
 /**
@@ -59,7 +54,6 @@ const DEFAULT_COSMOS_DATA: Omit<CosmosFileData, 'version' | 'projectId' | 'lastS
     namedSlots: [],
     cameraHistory: [],
   },
-  spatialOverrides: {},
 };
 
 // ---------------------------------------------------------------------------
@@ -109,7 +103,6 @@ export async function readCosmosFile(
         namedSlots: parsed.navigation?.namedSlots ?? [],
         cameraHistory: parsed.navigation?.cameraHistory ?? [],
       },
-      spatialOverrides: parsed.spatialOverrides ?? {},
     };
   } catch (err) {
     // File doesn't exist or is corrupt — silently return defaults
@@ -140,7 +133,6 @@ export async function writeCosmosFile(
     lastSaved: new Date().toISOString(),
     preferences: data.preferences ?? { ...DEFAULT_SETTINGS },
     navigation: data.navigation ?? DEFAULT_COSMOS_DATA.navigation,
-    spatialOverrides: data.spatialOverrides ?? {},
   };
 
   try {
@@ -237,7 +229,33 @@ function makeDefault(projectId: string): CosmosFileData {
 }
 
 /**
- * Add .cosmos to .gitignore if it exists and doesn't already contain it.
+ * Returns .gitignore content with `.cosmos` and `.cosmos.cache` entries added
+ * for whichever of the two is missing. Each entry is checked separately, so a
+ * repo that already ignores `.cosmos` still gets `.cosmos.cache`.
+ *
+ * @param content - The existing .gitignore content ('' when the file is new).
+ * @returns The updated content (unchanged when nothing was missing).
+ */
+export function appendGitIgnoreEntries(content: string): string {
+  const lines = content.split('\n').map((l) => l.trim());
+  const hasEntry = (name: string) => lines.includes(name) || lines.includes(`/${name}`);
+  const missing = [COSMOS_FILENAME, CACHE_FILENAME].filter((name) => !hasEntry(name));
+
+  if (missing.length === 0) {
+    return content;
+  }
+
+  const separator = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
+  // Full block gets a header; a lone missed entry is appended bare.
+  const block =
+    missing.length === 2
+      ? `\n# Code Cosmos per-developer settings\n${missing.join('\n')}\n`
+      : `${missing.join('\n')}\n`;
+  return `${content}${separator}${block}`;
+}
+
+/**
+ * Add .cosmos and .cosmos.cache to .gitignore for whichever is missing.
  * Silent on any failure.
  *
  * @param workspaceRoot - The VS Code workspace folder.
@@ -255,19 +273,13 @@ async function ensureGitignored(workspaceRoot: vscode.WorkspaceFolder): Promise<
       // .gitignore doesn't exist — we'll create it
     }
 
-    const lines = content.split('\n');
-    const alreadyIgnored = lines.some(
-      (l) => l.trim() === COSMOS_FILENAME || l.trim() === `/${COSMOS_FILENAME}`
-    );
-
-    if (!alreadyIgnored) {
-      const separator = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
-      const newContent = `${content}${separator}\n# Code Cosmos per-developer settings\n${COSMOS_FILENAME}\n.cosmos.cache\n`;
+    const newContent = appendGitIgnoreEntries(content);
+    if (newContent !== content) {
       await vscode.workspace.fs.writeFile(
         vscode.Uri.file(gitignorePath),
         Buffer.from(newContent, 'utf8')
       );
-      logger.log('.cosmos added to .gitignore');
+      logger.log('.cosmos / .cosmos.cache added to .gitignore');
     }
   } catch (err) {
     logger.error(`Failed to update .gitignore: ${err}`);

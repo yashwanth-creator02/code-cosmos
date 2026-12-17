@@ -11,7 +11,7 @@
 /**
  * Phases of the codebase scanning and parsing process.
  */
-export type ScanPhase = 'scan' | 'parse' | 'git';
+export type ScanPhase = 'scan' | 'parse' | 'git' | 'cache';
 
 /**
  * Callback function used to report progress during long-running operations.

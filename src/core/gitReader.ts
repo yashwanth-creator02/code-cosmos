@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import pLimit from 'p-limit';
 import { GitData, GitFileInfo } from '../types';
 import { logger } from '../utils/logger';
 import { ProgressCallback, noopProgress } from './progress';
@@ -15,6 +16,34 @@ function normalizePath(p: string): string {
 }
 
 /**
+ * Finds the git repository that contains the given workspace root.
+ * Picks the deepest matching repo root; returns undefined when none contains it.
+ *
+ * @param repositories - The list of repositories from the VS Code git API.
+ * @param workspaceRoot - The absolute path to the workspace root.
+ * @returns The matching repository, or undefined.
+ */
+export function findGitRepository(
+  repositories: any[],
+  workspaceRoot: string
+): any | undefined {
+  const root = path.resolve(workspaceRoot);
+  let best: any | undefined;
+  let bestLength = -1;
+  for (const repo of repositories) {
+    const repoRoot = path.resolve(repo.rootUri.fsPath);
+    const rel = path.relative(repoRoot, root);
+    const contains =
+      rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+    if (contains && repoRoot.length > bestLength) {
+      best = repo;
+      bestLength = repoRoot.length;
+    }
+  }
+  return best;
+}
+
+/**
  * Reads git metadata for a set of files in a workspace.
  *
  * Fetches branch name, commit counts, last modification dates, and uncommitted changes
@@ -23,12 +52,16 @@ function normalizePath(p: string): string {
  * @param workspaceRoot - The absolute path to the workspace root.
  * @param fileIds - Array of file IDs (relative paths) to fetch git data for.
  * @param onProgress - Optional callback to report progress.
+ * @param reuse - Previously computed git data for the same HEAD commit. When
+ *   provided, the expensive commit-history walk is skipped and only the
+ *   working-tree (uncommitted) flags are refreshed.
  * @returns A promise resolving to GitData for the workspace.
  */
 export async function readGitData(
   workspaceRoot: string,
   fileIds: string[],
-  onProgress: ProgressCallback = noopProgress
+  onProgress: ProgressCallback = noopProgress,
+  reuse?: GitData
 ): Promise<GitData> {
   try {
     const gitExtension = vscode.extensions.getExtension('vscode.git');
@@ -44,10 +77,7 @@ export async function readGitData(
       return { branch: 'unknown', fileInfo: {}, available: false };
     }
 
-    const repo =
-      git.repositories.find(
-        (r: any) => path.resolve(r.rootUri.fsPath) === path.resolve(workspaceRoot)
-      ) || git.repositories[0];
+    const repo = findGitRepository(git.repositories, workspaceRoot);
 
     if (!repo) {
       onProgress('git', 1, 1);
@@ -65,6 +95,27 @@ export async function readGitData(
       ),
     ]);
 
+    const fileInfo: Record<string, GitFileInfo> = {};
+
+    if (reuse?.available) {
+      // HEAD unchanged — commit counts and last-change dates are identical.
+      // Only the uncommitted flag can differ. Files added since are new.
+      for (const fileId of fileIds) {
+        const normalizedId = normalizePath(fileId);
+        const previous = reuse.fileInfo[fileId];
+        fileInfo[fileId] = previous
+          ? { ...previous, hasUncommittedChanges: uncommittedPaths.has(normalizedId) }
+          : {
+              commitCount: 0,
+              daysSinceLastChange: 999,
+              hasUncommittedChanges: uncommittedPaths.has(normalizedId),
+              heat: 0,
+            };
+      }
+      onProgress('git', 1, 1);
+      return { branch, fileInfo, available: true };
+    }
+
     const logs = await repo.log({ maxEntries: 500 });
     const now = Date.now();
 
@@ -78,24 +129,29 @@ export async function readGitData(
       onProgress('git', 1, 1);
     }
 
-    for (const commit of logs) {
-      const commitDate = new Date(commit.commitDate || commit.authorDate || now).getTime();
-      try {
-        const changes = await repo.diffBetween(commit.hash + '^', commit.hash);
-        for (const change of changes) {
-          const relPath = normalizePath(path.relative(workspaceRoot, change.uri.fsPath));
-          commitCounts[relPath] = (commitCounts[relPath] || 0) + 1;
-          if (!lastChangeDates[relPath] || commitDate > lastChangeDates[relPath]) {
-            lastChangeDates[relPath] = commitDate;
-          }
-        }
-      } catch {}
-      processedCommits++;
-      onProgress('git', processedCommits, totalCommits);
-    }
+    // diffBetween is independent per commit — run them with bounded concurrency.
+    const limit = pLimit(10);
+    await Promise.all(
+      logs.map((commit: any) =>
+        limit(async () => {
+          const commitDate = new Date(commit.commitDate || commit.authorDate || now).getTime();
+          try {
+            const changes = await repo.diffBetween(commit.hash + '^', commit.hash);
+            for (const change of changes) {
+              const relPath = normalizePath(path.relative(workspaceRoot, change.uri.fsPath));
+              commitCounts[relPath] = (commitCounts[relPath] || 0) + 1;
+              if (!lastChangeDates[relPath] || commitDate > lastChangeDates[relPath]) {
+                lastChangeDates[relPath] = commitDate;
+              }
+            }
+          } catch {}
+          processedCommits++;
+          onProgress('git', processedCommits, totalCommits);
+        })
+      )
+    );
 
     const maxCommits = Math.max(1, ...(Object.values(commitCounts) as number[]));
-    const fileInfo: Record<string, GitFileInfo> = {};
     const msPerDay = 1000 * 60 * 60 * 24;
 
     for (const fileId of fileIds) {

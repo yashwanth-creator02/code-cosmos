@@ -30,9 +30,11 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import { promises as fsPromises } from 'fs';
 import pLimit from 'p-limit';
 import { CosmosData } from '../types';
 import { buildExclusionList, shouldExclude } from './exclusionManager';
+import { findGitRepository } from './gitReader';
 import { logger } from '../utils/logger';
 
 const CACHE_SCHEMA_VERSION = 1;
@@ -250,9 +252,12 @@ async function buildLightManifest(workspaceFolder: vscode.WorkspaceFolder): Prom
 
   async function walk(dirUri: vscode.Uri, visited: Set<string>): Promise<void> {
     const limit = pLimit(10); // same concurrency as fileTree.ts's traverseDirectory
-    const realPath = path.resolve(dirUri.fsPath);
+    // realpath so symlinks to an ancestor are detected as loops (same as fileTree.ts)
+    const realPath = await fsPromises
+      .realpath(dirUri.fsPath)
+      .catch(() => path.resolve(dirUri.fsPath));
     if (visited.has(realPath)) {
-      return; // symlink loop guard, same as fileTree.ts
+      return;
     }
     visited.add(realPath);
 
@@ -321,10 +326,7 @@ async function getCurrentGitHead(workspaceRootFsPath: string): Promise<string | 
     if (!git) {
       return null;
     }
-    const repo =
-      git.repositories.find(
-        (r: any) => path.resolve(r.rootUri.fsPath) === path.resolve(workspaceRootFsPath)
-      ) || git.repositories[0];
+    const repo = findGitRepository(git.repositories, workspaceRootFsPath);
 
     return repo?.state?.HEAD?.commit ?? null;
   } catch {

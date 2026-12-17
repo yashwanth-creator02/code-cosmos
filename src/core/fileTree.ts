@@ -2,8 +2,9 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import { promises as fsPromises } from 'fs';
 import pLimit from 'p-limit';
-import { CosmosData, CosmosFile, CosmosFolder, FileType, StarNode } from '../types';
+import { CosmosData, CosmosFile, CosmosFolder, FileType, GitData, StarNode } from '../types';
 import { buildExclusionList, shouldExclude } from './exclusionManager';
 import { logger } from '../utils/logger';
 import {
@@ -112,7 +113,9 @@ async function traverseDirectory(
   parentFolderId: string | null,
   visitedPaths: Set<string> = new Set()
 ): Promise<void> {
-  const realPath = path.resolve(dirUri.fsPath);
+  // realpath (not path.resolve) so a symlink pointing at an ancestor is
+  // recognised as a loop instead of recursing until the OS path limit.
+  const realPath = await fsPromises.realpath(dirUri.fsPath).catch(() => path.resolve(dirUri.fsPath));
   if (visitedPaths.has(realPath)) {
     logger.warn(`Skipping symlink loop: ${realPath}`);
     return;
@@ -320,12 +323,14 @@ export function buildStarTree(
  * @param workspaceFolder - The VS Code workspace folder to scan.
  * @param offset - Optional 3D offset for the entire workspace.
  * @param onProgress - Optional callback to report build progress.
+ * @param reuseGitData - Previously computed git data to reuse when git HEAD is unchanged.
  * @returns A promise resolving to the complete CosmosData object.
  */
 export async function buildFileTree(
   workspaceFolder: vscode.WorkspaceFolder,
   offset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
-  onProgress: ProgressCallback = noopProgress
+  onProgress: ProgressCallback = noopProgress,
+  reuseGitData?: GitData
 ): Promise<CosmosData> {
   const workspaceRoot = workspaceFolder.uri.fsPath;
   const workspaceName = workspaceFolder.name || path.basename(workspaceRoot);
@@ -380,7 +385,12 @@ export async function buildFileTree(
 
   // Read git data after file tree is built
   logger.log('Reading git data...');
-  data.gitData = await readGitData(workspaceRoot, Object.keys(data.files), onProgress);
+  data.gitData = await readGitData(
+    workspaceRoot,
+    Object.keys(data.files),
+    onProgress,
+    reuseGitData
+  );
 
   return data;
 }
