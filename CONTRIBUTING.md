@@ -168,43 +168,42 @@ npm run test             # VS Code extension tests
 Each language lives in one file under `src/core/parsers/`. The interface is simple:
 
 ```typescript
-// src/core/parsers/index.ts
+// src/core/parsers/types.ts
 export interface LanguageParser {
-  extensions: string[];
-  parse(context: ParserContext): Promise<CosmosDependency[]>;
+  extensions: string[]; // without leading dot, e.g. ['py']
+  parse(context: ParserContext): CosmosDependency[];
 }
 ```
 
 To add support for a new language:
 
-1. Create `src/core/parsers/myLanguageParser.ts`
+1. Create `src/core/parsers/myLanguage.ts`
 
 ```typescript
-import { LanguageParser, ParserContext } from './index';
-import { CosmosDependency, DependencyLayer, DependencyType } from '../../types';
+import { LanguageParser, ParserContext, createDirectDependency } from './types';
+import { resolveImport } from './utils';
+import { C_STYLE_COMMENTS, stripComments } from './sanitize';
 
-export const myLanguageParser: LanguageParser = {
-  extensions: ['.ext'],
-  async parse(context: ParserContext): Promise<CosmosDependency[]> {
+export class MyLanguageParser implements LanguageParser {
+  extensions = ['ext'];
+
+  parse(context: ParserContext): CosmosDependency[] {
     const deps: CosmosDependency[] = [];
-    // Parse context.content for import statements
-    // Resolve paths using context.normalizedFileIds
-    // Return CosmosDependency[] for each import found
+    const scannable = stripComments(context.content, C_STYLE_COMMENTS);
+    // Parse scannable for import statements, then resolve with resolveImport(...)
     return deps;
-  },
-};
+  }
+}
 ```
 
 2. Register it in `src/core/parsers/index.ts`:
 
 ```typescript
-import { myLanguageParser } from './myLanguageParser';
+import { MyLanguageParser } from './myLanguage';
 
 export const ALL_PARSERS: LanguageParser[] = [
-  typescriptParser,
-  pythonParser,
   // ...
-  myLanguageParser, // add here
+  new MyLanguageParser(), // add here
 ];
 ```
 
@@ -212,9 +211,10 @@ export const ALL_PARSERS: LanguageParser[] = [
 
 **Tips:**
 
-- Use `context.normalizedFileIds` (a `Map<string, string>`) for path resolution — it maps normalised relative paths to file IDs already in the graph
+- Use `context.normalizedFileIds` (a `Record<string, string>`) for path resolution — it maps normalised relative paths to file IDs already in the graph; `resolveImport` handles aliases, baseUrl, barrels and extensions
+- Strip comments first with `stripComments` from `./sanitize` so import-like text in comments/strings is not matched
 - Return an empty array for files that can't be parsed rather than throwing — the parser runs in a `try/catch` but clean returns are better
-- Keep regex simple — perfect AST fidelity isn't the goal, reasonable coverage is
+- Add a test in `tests/unit/` and run `npm run test:unit`
 
 ---
 

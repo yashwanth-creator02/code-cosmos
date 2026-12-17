@@ -47,6 +47,8 @@ tests/**
 CONTRIBUTING.md
 SECURITY.md
 AGENTS.md
+docs/**
+scripts/**
 .github/**
 
 notes.txt

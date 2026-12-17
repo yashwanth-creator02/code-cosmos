@@ -28,7 +28,7 @@ function updateLoadingScreen(percent: number, phase: string, message: string): v
   const pct = document.getElementById('loading-pct');
   const msg = document.getElementById('loading-text');
 
-  if (!overlay) return;
+  if (!overlay) {return;}
 
   // Show the overlay if hidden (e.g. during a rebuild after initial load)
   if (overlay.style.display === 'none') {
@@ -111,7 +111,7 @@ function hideStaleIndicator(): void {
   if (indicator) {
     indicator.style.opacity = '0';
     setTimeout(() => {
-      if (indicator) indicator.style.display = 'none';
+      if (indicator) {indicator.style.display = 'none';}
     }, 300);
   }
 }
@@ -184,7 +184,7 @@ onMessageFromExtension((message: any) => {
               overlay.style.transition = 'opacity 0.8s ease';
               overlay.style.opacity = '0';
               setTimeout(() => {
-                if (overlay) overlay.style.display = 'none';
+                if (overlay) {overlay.style.display = 'none';}
               }, 800);
             }
           } catch (err) {

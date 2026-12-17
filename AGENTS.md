@@ -24,6 +24,9 @@ This document provides essential context for agents working in this repository t
 *   **Format:** `npm run format` (automatically formats code with Prettier).
 *   **Run Tests:** `npm run test` (executes VS Code extension tests).
 *   **Run Unit Tests:** `npm run test:unit` (Vitest suite in `tests/unit/`, runs in plain Node with a `vscode` stub).
+*   **Check Bundle Size:** `npm run check:size` (fails if `out/extension.js` exceeds 4 MB or the webview bundle exceeds 2 MB).
+*   **Check Package Contents:** `npm run check:package` (verifies `vsce ls` includes required files and excludes source, tests, docs, maps).
+*   **CI:** `.github/workflows/ci.yml` runs typecheck, lint, unit tests, compile, webview build, size and package checks on every push/PR.
 
 ## Important Conventions & Gotchas
 

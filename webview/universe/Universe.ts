@@ -916,7 +916,7 @@ export class Universe {
         } else {
           this.focusedStarId = folderId;
           const exitBtn = document.getElementById('exit-focus-btn');
-          if (exitBtn) exitBtn.style.display = 'flex';
+          if (exitBtn) {exitBtn.style.display = 'flex';}
           // Apply dimming but don't fly
           const folder = this.data?.folders[folderId];
           if (folder) {
@@ -924,7 +924,7 @@ export class Universe {
             this.planets.forEach((planet, fileId) => {
               const isConnected = folderFileIds.has(fileId);
               const color = new THREE.Color(planet.color);
-              if (!isConnected) color.multiplyScalar(0.08);
+              if (!isConnected) {color.multiplyScalar(0.08);}
               this.planetInstanceMesh!.setColorAt(planet.instanceIndex, color);
             });
             this.planetInstanceMesh!.instanceColor!.needsUpdate = true;
@@ -1684,7 +1684,7 @@ export class Universe {
     // Arrow key navigation through search results
     input.addEventListener('keydown', (e) => {
       const items = results.querySelectorAll('.search-result') as NodeListOf<HTMLElement>;
-      if (!items.length) return;
+      if (!items.length) {return;}
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -2325,10 +2325,10 @@ export class Universe {
     // Path trace lines store endpoint planet IDs in userData set during drawPathTrace
     this.pathTraceLines.forEach((line) => {
       const { fromId, toId } = line.userData as { fromId?: string; toId?: string };
-      if (!fromId || !toId) return;
+      if (!fromId || !toId) {return;}
       const from = this.planets.get(fromId);
       const to = this.planets.get(toId);
-      if (!from || !to) return;
+      if (!from || !to) {return;}
 
       const SEGMENTS = 16;
       const fromPos = from.position;

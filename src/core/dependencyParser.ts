@@ -1,19 +1,19 @@
 // src/core/dependencyParser.ts
 
 import * as path from 'path';
+import { promises as fsPromises } from 'fs';
 import * as vscode from 'vscode';
 import pLimit from 'p-limit';
 import { CosmosData, CosmosDependency, DependencyLayer, DependencyType } from '../types';
 import { logger } from '../utils/logger';
 import { ALL_PARSERS, normalizePath, ParserSettings, ParserContext } from './parsers';
 import { ProgressCallback, noopProgress } from './progress';
+import { dependencyParseCache } from './parseCache';
 
 /**
- * A map of path aliases to their replacement strings.
+ * A map of path aliases to one or more replacement paths.
  */
-interface AliasMap {
-  [alias: string]: string;
-}
+export type AliasMap = Record<string, string | string[]>;
 
 /**
  * Strips single-line and multi-line comments from JSON content.
@@ -31,7 +31,7 @@ function stripJsonComments(content: string): string {
  * @param content - The raw string content.
  * @returns The parsed object, or null if parsing fails.
  */
-function parseJsonConfig(content: string): any | null {
+export function parseJsonConfig(content: string): any | null {
   try {
     return JSON.parse(stripJsonComments(content));
   } catch {
@@ -45,14 +45,21 @@ function parseJsonConfig(content: string): any | null {
  * @param paths - The paths configuration object.
  * @returns A normalized AliasMap.
  */
-function extractAliasesFromPaths(paths: Record<string, unknown>): AliasMap {
+export function extractAliasesFromPaths(paths: Record<string, unknown>): AliasMap {
   const aliases: AliasMap = {};
 
   for (const [alias, targets] of Object.entries(paths)) {
     if (!Array.isArray(targets) || targets.length === 0) {
       continue;
     }
-    aliases[normalizePath(alias)] = normalizePath(String(targets[0]));
+    const normalizedTargets = targets
+      .filter((target) => typeof target === 'string')
+      .map((target) => normalizePath(String(target)));
+    if (normalizedTargets.length === 0) {
+      continue;
+    }
+    aliases[normalizePath(alias)] =
+      normalizedTargets.length === 1 ? normalizedTargets[0] : normalizedTargets;
   }
 
   return aliases;
@@ -175,6 +182,33 @@ async function readViteAliases(workspaceRoot: string): Promise<AliasMap> {
 }
 
 /**
+ * Extracts the module path from go.mod content.
+ *
+ * @param content - Raw go.mod content.
+ * @returns The module path, or undefined when absent.
+ */
+export function extractGoModule(content: string): string | undefined {
+  const match = content.match(/^\s*module\s+(\S+)/m);
+  return match?.[1];
+}
+
+/**
+ * Reads the module path from the workspace's go.mod, if present.
+ *
+ * @param workspaceRoot - The absolute path to the workspace root.
+ * @returns A promise resolving to the module path or undefined.
+ */
+async function readGoModule(workspaceRoot: string): Promise<string | undefined> {
+  try {
+    const goModUri = vscode.Uri.file(path.join(workspaceRoot, 'go.mod'));
+    const raw = await vscode.workspace.fs.readFile(goModUri);
+    return extractGoModule(Buffer.from(raw).toString('utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Loads and merges all resolution settings from workspace configuration files.
  *
  * @param workspaceRoot - The absolute path to the workspace root.
@@ -185,6 +219,7 @@ async function loadResolutionSettings(workspaceRoot: string): Promise<ParserSett
   const jsConfig = await readConfigSettings(workspaceRoot, 'jsconfig.json');
   const packageAliases = await readPackageAliases(workspaceRoot);
   const viteAliases = await readViteAliases(workspaceRoot);
+  const goModule = await readGoModule(workspaceRoot);
 
   return {
     aliases: {
@@ -194,6 +229,7 @@ async function loadResolutionSettings(workspaceRoot: string): Promise<ParserSett
       ...tsConfig.aliases,
     },
     baseUrl: tsConfig.baseUrl ?? jsConfig.baseUrl,
+    goModule,
   };
 }
 
@@ -316,6 +352,10 @@ export async function parseDependencies(
   const limit = pLimit(10); // Process 10 files at a time
   const totalFiles = Object.keys(data.files).length;
   let completedFiles = 0;
+  dependencyParseCache.prepare(
+    Object.values(data.files).map((file) => file.path),
+    JSON.stringify(settings)
+  );
 
   if (totalFiles === 0) {
     onProgress('parse', 1, 1);
@@ -334,6 +374,21 @@ export async function parseDependencies(
       }
 
       try {
+        let stat: { mtimeMs: number; size: number } | null = null;
+        try {
+          stat = await fsPromises.stat(file.path);
+        } catch {
+          // File disappeared between walk and parse; readFileContent will report it.
+        }
+        if (stat) {
+          const cached = dependencyParseCache.get(file.path, stat.mtimeMs, stat.size);
+          if (cached) {
+            completedFiles++;
+            onProgress('parse', completedFiles, totalFiles);
+            return cached;
+          }
+        }
+
         const content = await readFileContent(file.path);
         const context: ParserContext = {
           fileId,
@@ -344,6 +399,9 @@ export async function parseDependencies(
         };
 
         const fileDeps = await parser.parse(context);
+        if (stat) {
+          dependencyParseCache.set(file.path, stat.mtimeMs, stat.size, fileDeps);
+        }
 
         if (fileDeps.length > 0) {
           logger.log(`${fileId}: ${fileDeps.length} dependencies found`);

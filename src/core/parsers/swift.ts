@@ -7,6 +7,7 @@ import {
 } from '../../types';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { normalizePath } from './utils';
+import { C_STYLE_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for Swift files to extract import dependencies.
@@ -25,6 +26,7 @@ export class SwiftParser implements LanguageParser {
     const deps: CosmosDependency[] = [];
     const sourceDir = normalizePath(fileId).replace(/\/[^\/]+$/, '');
 
+    const scannable = stripComments(content, C_STYLE_COMMENTS);
     const importRegex = /^import\s+(\w+)$/gm;
     const SYSTEM_FRAMEWORKS = new Set([
       'UIKit',
@@ -40,7 +42,7 @@ export class SwiftParser implements LanguageParser {
     ]);
 
     let match: RegExpExecArray | null;
-    while ((match = importRegex.exec(content)) !== null) {
+    while ((match = importRegex.exec(scannable)) !== null) {
       const name = match[1];
       if (SYSTEM_FRAMEWORKS.has(name)) {
         continue;

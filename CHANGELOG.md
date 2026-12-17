@@ -5,7 +5,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [0.3.3] – 2026-12-17
+## [Unreleased]
+
+### Added
+
+- CI workflow (`.github/workflows/ci.yml`) running typecheck, lint, unit tests, build, bundle-size and package-content checks
+- `npm run check:size` and `npm run check:package` scripts with size budgets and VSIX contents verification
+- Unit tests for import resolution, JSONC/alias/go.mod config parsing, comment sanitization, per-parser false-positive guards, and the parse cache (53 tests)
+- `docs/ARCHITECTURE.md` and `docs/FILE_INVENTORY.md`
+
+### Fixed
+
+- Regex-based parsers (Python, Go, Rust, Java, C/C++, PHP, Ruby, Swift, HTML, CSS) now scan comment- and string-sanitized source, so import-like text in comments or docstrings no longer creates dependencies
+- Vue and Svelte parse all `<script>` blocks and ignore commented template components
+- Relative PHP/Ruby/Go/C++ imports containing `./` now resolve correctly
+- Python package imports resolve through `__init__.py`
+- TypeScript `paths` aliases with multiple targets are all tried, not only the first
+
+### Changed
+
+- Go imports are resolved against the module declared in `go.mod`, including block imports
+- Unchanged files reuse per-file parse results in memory (cleared when the file set or parser settings change)
+- Extension bundle is minified outside watch mode (9.64 MB → 3.47 MB) with a 4 MB CI budget
+- Webview chunk-size warning limit raised to 700 kB to reflect the bundled three.js
+- ESLint now covers `webview/` as well as `src/`
+
+---
+
+## [0.3.3] — 2026-12-17
 
 ### Fixed
 

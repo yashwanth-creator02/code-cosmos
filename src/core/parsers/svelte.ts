@@ -8,6 +8,7 @@ import {
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { normalizePath } from './utils';
 import { JavaScriptParser } from './javascript';
+import { HTML_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for Svelte files to extract dependencies from scripts and components.
@@ -28,15 +29,17 @@ export class SvelteParser implements LanguageParser {
     const { content, fileId, normalizedFileIds } = context;
     const deps: CosmosDependency[] = [];
     const sourceDir = normalizePath(fileId).replace(/\/[^\/]+$/, '');
+    const scannable = stripComments(content, HTML_COMMENTS);
 
-    const scriptMatch = content.match(/<script[^>]*>([\s\S]*?)<\/script>/);
-    if (scriptMatch) {
+    const scriptRegex = /<script[^>]*>([\s\S]*?)<\/script>/g;
+    let scriptMatch: RegExpExecArray | null;
+    while ((scriptMatch = scriptRegex.exec(scannable)) !== null) {
       deps.push(...this.jsParser.parse({ ...context, content: scriptMatch[1] }));
     }
 
     const tagRegex = /<([A-Z][a-zA-Z0-9]+)/g;
     let match: RegExpExecArray | null;
-    while ((match = tagRegex.exec(content)) !== null) {
+    while ((match = tagRegex.exec(scannable)) !== null) {
       const name = match[1];
       const candidates = [`${sourceDir}/${name}.svelte`, `${sourceDir}/components/${name}.svelte`];
       for (const c of candidates) {

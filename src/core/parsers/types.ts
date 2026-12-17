@@ -10,10 +10,12 @@ import {
  * Settings for the parser.
  */
 export interface ParserSettings {
-  /** Map of path aliases (e.g., { "@": "./src" }). */
-  aliases: Record<string, string>;
+  /** Map of path aliases to one or more replacement paths (tsconfig `paths` may list several). */
+  aliases: Record<string, string | string[]>;
   /** The base URL for non-relative imports. */
   baseUrl?: string;
+  /** The module path declared in go.mod, used to resolve Go module imports. */
+  goModule?: string;
 }
 
 /**

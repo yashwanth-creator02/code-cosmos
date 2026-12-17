@@ -13,6 +13,8 @@ export default defineConfig({
   build: {
     outDir: 'out/webview',
     emptyOutDir: true,
+    // three.js is the bulk of the single webview entry; no code splitting is possible with an IIFE output.
+    chunkSizeWarningLimit: 700,
     rollupOptions: {
       external: ['vscode'],
       input: path.resolve(__dirname, './webview/main.ts'),

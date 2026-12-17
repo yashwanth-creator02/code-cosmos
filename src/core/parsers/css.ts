@@ -6,6 +6,7 @@ import {
 } from '../../types';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { resolveImport, isExternalSpecifier, getPosition } from './utils';
+import { CSS_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for CSS, SCSS, and SASS files.
@@ -25,10 +26,11 @@ export class CssParser implements LanguageParser {
   parse(context: ParserContext): CosmosDependency[] {
     const { content, fileId, settings, normalizedFileIds } = context;
     const deps: CosmosDependency[] = [];
+    const scannable = stripComments(content, CSS_COMMENTS);
     const importRegex = /@(import|use|forward)\s+(?:url\(\s*)?['"]?([^'"\);\s]+)['"]?\s*\)?/g;
 
     let match: RegExpExecArray | null;
-    while ((match = importRegex.exec(content)) !== null) {
+    while ((match = importRegex.exec(scannable)) !== null) {
       const resolved = resolveImport(match[2], fileId, settings, normalizedFileIds, true);
       if (!resolved) {
         continue;
@@ -50,8 +52,8 @@ export class CssParser implements LanguageParser {
     }
 
     const urlRegex = /\burl\(\s*['"]?([^'"\)]+)['"]?\s*\)/g;
-    while ((match = urlRegex.exec(content)) !== null) {
-      const prefix = content.slice(Math.max(0, match.index - 12), match.index).toLowerCase();
+    while ((match = urlRegex.exec(scannable)) !== null) {
+      const prefix = scannable.slice(Math.max(0, match.index - 12), match.index).toLowerCase();
       if (/@import\s*$/.test(prefix)) {
         continue;
       }

@@ -5,8 +5,10 @@ import {
   DependencyResolutionKind,
   DependencyLayer,
 } from '../../types';
+import * as path from 'path';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { normalizePath } from './utils';
+import { PHP_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for PHP files that identifies dependencies in include and require statements.
@@ -28,14 +30,17 @@ export class PhpParser implements LanguageParser {
     const deps: CosmosDependency[] = [];
     const sourceDir = normalizePath(fileId).replace(/\/[^\/]+$/, '');
 
+    const scannable = stripComments(content, PHP_COMMENTS);
     const phpRegex = /(?:require|include)(?:_once)?\s*\(?\s*['"]([^'"]+)['"]/g;
     let match: RegExpExecArray | null;
-    while ((match = phpRegex.exec(content)) !== null) {
+    while ((match = phpRegex.exec(scannable)) !== null) {
       const p = match[1];
       if (!p.startsWith('.') && !p.startsWith('/')) {
         continue;
       }
-      const base = p.startsWith('.') ? normalizePath(`${sourceDir}/${p}`) : normalizePath(p);
+      const base = p.startsWith('.')
+        ? normalizePath(path.posix.join(sourceDir, p))
+        : normalizePath(p);
       const resolved = normalizedFileIds[base];
       if (resolved && resolved !== fileId) {
         deps.push({

@@ -90,13 +90,15 @@
     "compile": "npm run clean && node esbuild.extension.mjs",
     "watch": "node esbuild.extension.mjs --watch",
     "pretest": "npm run typecheck && npm run compile && npm run lint",
-    "lint": "eslint src ",
+    "lint": "eslint src webview",
     "test": "vscode-test",
     "test:unit": "vitest run",
     "build:webview": "vite build",
     "watch:webview": "vite build --watch",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit -p ./",
+    "check:size": "node scripts/check-bundle-size.mjs",
+    "check:package": "node scripts/check-package.mjs",
     "clean": "rimraf out"
   },
   "devDependencies": {
