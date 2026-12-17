@@ -157,6 +157,8 @@ npm run watch            # Watch mode for extension host
 npm run watch:webview    # Watch mode for WebView
 npm run lint             # ESLint
 npm run typecheck        # tsc --noEmit only
+npm run test:unit        # Vitest unit tests (tests/unit/)
+npm run test             # VS Code extension tests
 ```
 
 ---
@@ -260,9 +262,9 @@ extension.ts
 
 1. Fork the repository and create a branch: `git checkout -b feat/my-feature`
 2. Make your changes
-3. Run `npm run typecheck` and `npm run lint` — both must pass clean
+3. Run `npm run typecheck`, `npm run lint`, and `npm run test:unit` – all must pass clean
 4. Test in the Extension Development Host (`F5`) on at least one real project
-5. Update `CHANGELOG.md` with a brief entry under `[Unreleased]`
+5. Update `CHANGELOG.md` with a brief entry under the next version heading
 6. Open a PR against `main` with a clear description of what changed and why
 
 For significant changes, open an issue first to discuss the approach before writing code.

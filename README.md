@@ -279,7 +279,9 @@ Both files are added to `.gitignore` automatically on first use.
 | Vue                     | `.vue`                                       |
 | Svelte                  | `.svelte`                                    |
 
-Files in unsupported formats still appear as planets — they just have no dependency lines.
+Files in unsupported formats still appear as planets – they just have no dependency lines.
+
+TypeScript / JavaScript imports are parsed with the TypeScript compiler AST, so import-like text inside strings and comments is ignored. Vue and Svelte `<script>` blocks use the same parser.
 
 ---
 
