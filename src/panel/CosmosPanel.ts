@@ -294,18 +294,7 @@ export class CosmosPanel implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Gets the saved settings from global state.
-   * @returns The saved settings state.
-   */
-  public getSavedSettings(): SettingsState {
-    // Synchronous fallback — the async read happens in loadSettingsFromCosmosFile()
-    // which is called before sendSettings() in loadAndSend().
-    // This method is kept for compatibility but returns defaults if not yet loaded.
-    return this.context.globalState.get<SettingsState>('cosmosSettings', DEFAULT_SETTINGS);
-  }
-
-  /**
-   * Async version — reads from the per-project .cosmos file.
+   * Reads from the per-project .cosmos file.
    * Falls back to globalState (legacy), then defaults.
    * Called from loadAndSend() before sending LOAD_UNIVERSE.
    * @param workspaceFolder The workspace folder to read settings for.

@@ -37,6 +37,11 @@ const CURVE_RESOLUTION = 12;
 const CURVE_PULL = 0.45; // 0 = straight line, 1 = fully collapsed to control point
 
 /**
+ * Shared origin anchor for lines without a control hint. Read-only — never mutated.
+ */
+const ORIGIN = new THREE.Vector3(0, 0, 0);
+
+/**
  * Represents a visual dependency line between two planets in the 3D universe.
  * Uses a quadratic Bézier curve to minimize visual clutter and bundle related dependencies.
  */
@@ -61,6 +66,9 @@ export class DependencyLine {
 
   /** The control point position for the quadratic Bézier curve. */
   private controlPos: THREE.Vector3;
+
+  /** Scratch vector for the midpoint — avoids per-frame allocation. */
+  private readonly tmpMid = new THREE.Vector3();
 
   /**
    * Creates a new DependencyLine instance.
@@ -186,9 +194,8 @@ export class DependencyLine {
     this.startPos.copy(newStart);
     this.endPos.copy(newEnd);
 
-    const mid = new THREE.Vector3().addVectors(newStart, newEnd).multiplyScalar(0.5);
-    const anchor = controlHint ?? new THREE.Vector3(0, 0, 0);
-    this.controlPos.lerpVectors(mid, anchor, CURVE_PULL);
+    this.tmpMid.addVectors(this.startPos, this.endPos).multiplyScalar(0.5);
+    this.controlPos.lerpVectors(this.tmpMid, controlHint ?? ORIGIN, CURVE_PULL);
 
     const pos = this.line.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i <= CURVE_RESOLUTION; i++) {

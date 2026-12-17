@@ -5,7 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [0.3.1] — 2026-06-16
+## [0.3.3] – 2026-12-17
+
+### Fixed
+
+- Multi-root workspaces render every workspace folder as its own galaxy instead of only the first
+- `.cosmos.cache` is added to `.gitignore` even when `.cosmos` is already ignored
+- Exiting focus mode restores the layer filter state; file-focus and star-focus visuals share one implementation
+- Symlink loops are detected with `fs.realpath` in both the file walker and cache fingerprinting
+- JavaScript/TypeScript dependency extraction now uses the TypeScript compiler AST, so import-like text inside strings or comments no longer produces false dependencies (also applies to Vue/Svelte `<script>` blocks)
+
+### Changed
+
+- Cached git history is reused when git HEAD is unchanged; `diffBetween` calls run concurrently
+- The cache fingerprint is walked once per load instead of twice
+- `.cosmos` and `.cosmos.cache` are excluded from the file watcher, so saving settings no longer triggers a rebuild
+- Removed dead `spatialOverrides` setting and unused helpers; rounded-rectangle labels replace pill labels
+- Planet rings are disposed on rebuild instead of leaking geometries/materials
+
+### Added
+
+- Vitest unit test suite (`npm run test:unit`) covering `.gitignore` handling, git repository discovery, and the JS/TS AST parser
+
+---
+
+## [0.3.1] – 2026-06-16
 
 ### Fixed
 

@@ -24,10 +24,6 @@ import { ProgressCallback, noopProgress } from './core/progress';
  */
 const GALAXY_SPACING = 2000;
 /**
- * The threshold for a "very large" repository, used for optimization warnings.
- */
-const VERY_LARGE_REPO_THRESHOLD = 1000;
-/**
  * The threshold for a "large" repository, used to prompt for performance mode.
  */
 const LARGE_REPO_THRESHOLD = 500;
@@ -37,24 +33,35 @@ const LARGE_REPO_THRESHOLD = 500;
 const REBUILD_DEBOUNCE_MS = 5000;
 /**
  * File path prefixes to ignore when watching for changes.
+ * `.cosmos` also covers `.cosmos.cache` — writing either one must not trigger a rebuild.
  */
-const EXCLUDED_WATCH_PREFIXES = ['node_modules', '.git', 'dist', 'build', 'out'];
+const EXCLUDED_WATCH_PREFIXES = ['node_modules', '.git', 'dist', 'build', 'out', '.cosmos'];
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 /**
- * Recursively prefixes all folder IDs in a StarNode tree.
+ * Prefixes folder IDs in a StarNode tree and shifts every position by the galaxy offset.
  * @param node The root node of the star tree.
  * @param prefix The prefix to apply to folder IDs.
+ * @param offset The 3D offset for this folder's galaxy.
  * @returns The updated StarNode tree.
  */
-function prefixStarTree(node: StarNode, prefix: string): StarNode {
+function translateStarTree(
+  node: StarNode,
+  prefix: string,
+  offset: { x: number; y: number; z: number }
+): StarNode {
   return {
     ...node,
     folderId: prefix + node.folderId,
-    childNodes: node.childNodes.map((child) => prefixStarTree(child, prefix)),
+    position: {
+      x: node.position.x + offset.x,
+      y: node.position.y + offset.y,
+      z: node.position.z + offset.z,
+    },
+    childNodes: node.childNodes.map((child) => translateStarTree(child, prefix, offset)),
   };
 }
 
@@ -100,11 +107,8 @@ async function buildFileTreeCached(
       };
       if (fingerprintsMatch(cached, current)) {
         logger.log(`.cosmos.cache hit for ${folder.name} — skipping AST parse + git log`);
-        // Cache hit — report all phases as instantly complete so the
-        // overall percentage jumps straight to "render" for this folder.
-        onProgress('scan', 1, 1);
-        onProgress('parse', 1, 1);
-        onProgress('git', 1, 1);
+        // Cache hit — one callback so the UI can show "Loaded from cache".
+        onProgress('cache', 1, 1);
         // Reapply offset — it's a layout positioning value, not derived data,
         // and is recomputed per-build based on workspace ordering.
         const data: CosmosData = {
@@ -121,7 +125,14 @@ async function buildFileTreeCached(
       logger.log(`.cosmos.cache miss for ${folder.name} — building`);
     }
 
-    const data = await buildFileTree(folder, offset, onProgress);
+    // History is keyed by git HEAD. If HEAD did not move, the expensive
+    // `repo.log` + `diffBetween` pass would produce the same commit data —
+    // reuse it and only refresh working-tree flags (uncommitted changes).
+    const reuseGit =
+      cache && cache.lastKnownGitHead === current.gitHead && cache.data.gitData?.available
+        ? cache.data.gitData
+        : undefined;
+    const data = await buildFileTree(folder, offset, onProgress, reuseGit);
     await writeCosmosCache(folder, projectId, data, current);
     return { data, fromCache: false };
   }
@@ -139,13 +150,13 @@ async function buildFileTreeCached(
  * @param workspaceFolders The list of workspace folders to build.
  * @param forceRebuild Whether to force a rebuild of all folders.
  * @param onProgress A callback to report overall progress.
- * @returns A promise that resolves to the combined cosmos data.
+ * @returns A promise that resolves to the combined cosmos data and whether every folder came from cache.
  */
 export async function buildAllWorkspaces(
   workspaceFolders: readonly vscode.WorkspaceFolder[],
   forceRebuild = false,
   onProgress: ProgressCallback = noopProgress
-): Promise<CosmosData> {
+): Promise<{ data: CosmosData; fromCache: boolean }> {
   const allData: CosmosData = {
     files: {},
     folders: {},
@@ -157,6 +168,8 @@ export async function buildAllWorkspaces(
   };
 
   const totalFolders = workspaceFolders.length || 1;
+  const galaxyRoots: StarNode[] = [];
+  let allFromCache = workspaceFolders.length > 0;
 
   for (let i = 0; i < workspaceFolders.length; i++) {
     const folder = workspaceFolders[i];
@@ -174,7 +187,13 @@ export async function buildAllWorkspaces(
       onProgress(phase, folderIndex * total + current, totalFolders * total);
     };
 
-    const { data } = await buildFileTreeCached(folder, offset, forceRebuild, folderProgress);
+    const { data, fromCache } = await buildFileTreeCached(
+      folder,
+      offset,
+      forceRebuild,
+      folderProgress
+    );
+    allFromCache = allFromCache && fromCache;
     const prefix = `${folder.name}:`;
 
     for (const [name, root] of Object.entries(data.workspaceRoots)) {
@@ -200,8 +219,18 @@ export async function buildAllWorkspaces(
       }))
     );
 
-    if (i === 0 && data.starTree) {
-      allData.starTree = prefixStarTree(data.starTree, prefix);
+    if (data.starTree) {
+      // Every workspace folder is its own galaxy, shifted by its offset.
+      galaxyRoots.push(...translateStarTree(data.starTree, prefix, offset).childNodes);
+      allData.starTree = {
+        folderId: '.',
+        position: { x: 0, y: 0, z: 0 },
+        depth: 0,
+        childNodes: galaxyRoots,
+        subtreeFileCount: 0,
+      };
+    }
+    if (allData.rootFolderId === '.') {
       allData.rootFolderId = prefix + '.';
     }
 
@@ -219,7 +248,7 @@ export async function buildAllWorkspaces(
     allData.gitData = { branch: 'unknown', fileInfo: {}, available: false };
   }
 
-  return allData;
+  return { data: allData, fromCache: allFromCache };
 }
 
 // ---------------------------------------------------------------------------
@@ -261,18 +290,38 @@ export function activate(context: vscode.ExtensionContext) {
   // scan = fast (5%), parse = slow (55%), git = slow (40%).
   // These are approximate but directionally correct for most repos.
   // ---------------------------------------------------------------------------
-  const PHASE_WEIGHTS = { scan: 0.05, parse: 0.55, git: 0.4, cache: 1, render: 1 };
+  const PHASE_WEIGHTS: Array<[string, number]> = [
+    ['scan', 0.05],
+    ['parse', 0.55],
+    ['git', 0.4],
+  ];
+
+  /**
+   * Maps a phase + fraction to an overall percentage using PHASE_WEIGHTS.
+   * @param phase The current phase name.
+   * @param fraction Progress within the phase (0..1).
+   * @returns The overall percentage (0..99).
+   */
+  function phasePercent(phase: string, fraction: number): number {
+    let start = 0;
+    for (const [name, weight] of PHASE_WEIGHTS) {
+      if (name === phase) {
+        return Math.round((start + fraction * weight) * 100);
+      }
+      start += weight;
+    }
+    return 99;
+  }
 
   /**
    * Creates a progress callback that updates the webview with the current scan progress.
-   * @param fromCache Whether the data is being loaded from cache.
    * @returns A ProgressCallback function.
    */
-  function makeProgressCallback(fromCache: boolean): ProgressCallback {
+  function makeProgressCallback(): ProgressCallback {
     let lastPercent = -1;
     return (phase, current, total) => {
       // Cache hit — report instant 100% so loading screen dismisses quickly
-      if (fromCache) {
+      if (phase === 'cache') {
         if (lastPercent !== 100) {
           lastPercent = 100;
           cosmosPanel.sendMessage({
@@ -284,17 +333,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
 
       const phaseProgress = total > 0 ? current / total : 1;
-      const phaseWeight = PHASE_WEIGHTS[phase] ?? 0;
-
-      // Accumulate: scan contributes 0–5%, parse 5–60%, git 60–100%
-      let percent: number;
-      if (phase === 'scan') {
-        percent = Math.round(phaseProgress * 5);
-      } else if (phase === 'parse') {
-        percent = Math.round(5 + phaseProgress * 55);
-      } else {
-        percent = Math.round(60 + phaseProgress * 40);
-      }
+      let percent = phasePercent(phase, phaseProgress);
 
       percent = Math.min(99, percent); // never hit 100 until LOAD_UNIVERSE lands
 
@@ -350,32 +389,15 @@ export function activate(context: vscode.ExtensionContext) {
         payload: { percent: 0, phase: 'scan', message: 'Starting scan...' },
       });
 
-      // Determine cache status for the first workspace folder (most common case)
-      // so we can show "Loading from cache" vs "Scanning..." in the UI early.
-      // We detect this by checking if a fresh fingerprint matches the existing cache.
-      // This is cheap — just a stat walk + one git HEAD read.
-      const projectId = makeProjectId(workspaceFolders[0].uri.fsPath);
-      const [existingCache, currentFingerprint] = await Promise.all([
-        readCosmosCache(workspaceFolders[0], projectId),
-        computeFingerprint(workspaceFolders[0]),
-      ]);
-      const willUseCache =
-        !forceRebuild &&
-        !!existingCache &&
-        fingerprintsMatch(
-          { manifest: existingCache.fileManifest, gitHead: existingCache.lastKnownGitHead },
-          currentFingerprint
-        );
-
-      if (willUseCache) {
-        cosmosPanel.sendMessage({
-          type: 'SCAN_PROGRESS',
-          payload: { percent: 10, phase: 'cache', message: 'Cache hit — loading instantly...' },
-        });
-      }
-
-      const progressCb = makeProgressCallback(willUseCache);
-      const allData = await buildAllWorkspaces(workspaceFolders, forceRebuild, progressCb);
+      // Cache validation happens once per folder inside buildAllWorkspaces
+      // (fingerprint walk + one git HEAD read each). No pre-check here — it
+      // would walk every file twice.
+      const progressCb = makeProgressCallback();
+      const { data: allData, fromCache } = await buildAllWorkspaces(
+        workspaceFolders,
+        forceRebuild,
+        progressCb
+      );
       const fileCount = Object.keys(allData.files).length;
       const folderCount = Object.keys(allData.folders).length;
 
@@ -390,7 +412,7 @@ export function activate(context: vscode.ExtensionContext) {
       // Performance mode prompt for large repos (>500 files) — shown only on
       // first load, not on cache-hit rebuilds. The settings value is written
       // to the .cosmos file so subsequent loads skip the prompt.
-      if (!willUseCache && fileCount > LARGE_REPO_THRESHOLD) {
+      if (!fromCache && fileCount > LARGE_REPO_THRESHOLD) {
         const existingSettings = await cosmosPanel.loadSettingsFromCosmosFile(workspaceFolders[0]);
         // Only prompt if performance mode isn't already explicitly set
         if (!existingSettings.performanceMode) {
