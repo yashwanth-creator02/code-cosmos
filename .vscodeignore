@@ -46,6 +46,7 @@ tests/**
 # (README and CHANGELOG do ship — Marketplace shows them)
 CONTRIBUTING.md
 SECURITY.md
+AGENTS.md
 .github/**
 
 notes.txt
