@@ -266,7 +266,9 @@ export function resolveImport(
     const targets = Array.isArray(target) ? target : [target];
     for (const targetPath of targets) {
       const targetBase = normalizePath(targetPath);
-      const aliasResolved = applyAliasTarget(targetBase, aliasRest);
+      const aliasResolved = normalizePath(
+        path.posix.normalize(applyAliasTarget(targetBase, aliasRest))
+      );
       const resolved = tryResolveDecoratedCandidate(aliasResolved, normalizedFileIds);
       if (resolved) {
         return {
@@ -300,7 +302,7 @@ export function resolveImport(
     return null;
   }
 
-  const normalizedCandidate = normalizePath(baseCandidate);
+  const normalizedCandidate = normalizePath(path.posix.normalize(baseCandidate));
   const resolved = tryResolveDecoratedCandidate(normalizedCandidate, normalizedFileIds);
   if (resolved) {
     return {

@@ -3,6 +3,7 @@ src/**
 **/*.ts
 **/*.map
 **/tsconfig.json
+tsconfig.*.json
 
 # Dev tooling
 .vscode/**

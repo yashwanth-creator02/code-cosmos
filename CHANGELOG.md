@@ -16,6 +16,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Webview and tests are now type-checked (`tsconfig.webview.json`, `tsconfig.tests.json`); fixed `centralCore` hover and `planet.coverage` type errors
+- Coverage overlay tints planets using `planet.file.coverage` (was reading a nonexistent `planet.coverage` field)
+- Tactical HUD `V` shortcut is bound once (previously toggled twice and never opened); HUD element lookups are cached instead of per-frame
+- Coverage reports: relative LCOV/Cobertura paths resolve against the workspace root, each workspace folder is searched independently, Cobertura `lines-covered`/`lines-valid` is a fallback, and files are read through `vscode.workspace.fs`
+- Diamond `extends` config graphs load shared bases through every branch
+- Multi-root cross-root resolution skips files without a matching root prefix and reuses in-memory parse results across repeated runs
+- PHP 8 `#[...]` attributes are preserved when sanitizing PHP comments
+- Old persisted settings are merged with `DEFAULT_SETTINGS` when loaded from `globalState`
 - Regex-based parsers (Python, Go, Rust, Java, C/C++, PHP, Ruby, Swift, HTML, CSS) now scan comment- and string-sanitized source, so import-like text in comments or docstrings no longer creates dependencies
 - Vue and Svelte parse all `<script>` blocks and ignore commented template components
 - Relative PHP/Ruby/Go/C++ imports containing `./` now resolve correctly

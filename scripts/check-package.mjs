@@ -7,7 +7,7 @@ const files = output
   .filter(Boolean);
 
 const required = ['out/extension.js', 'out/webview/main.js', 'webview/index.html', 'webview/style.css'];
-const forbidden = [/^src\//, /^tests\//, /^docs\//, /^scripts\//, /^AGENTS\.md$/, /\.map$/, /^vitest\.config/];
+const forbidden = [/^src\//, /^tests\//, /^docs\//, /^scripts\//, /^AGENTS\.md$/, /\.map$/, /^vitest\.config/, /^tsconfig\./];
 
 let failed = false;
 for (const file of required) {

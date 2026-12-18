@@ -10,7 +10,9 @@ Tracked files (excluding generated `out/`, assets and lockfile). Keep this curre
 | `esbuild.extension.mjs` | Extension-host bundle (esbuild) |
 | `vite.config.mjs` | Webview bundle (Vite) |
 | `vitest.config.mjs` | Unit-test runner config (`tests/unit/`) |
-| `tsconfig.json` | TypeScript config |
+| `tsconfig.json` | TypeScript config (extension host) |
+| `tsconfig.tests.json` | TypeScript config for tests (bundler resolution) |
+| `tsconfig.webview.json` | TypeScript config for the webview (DOM libs, bundler resolution) |
 | `eslint.config.mjs`, `.eslintrc.json`, `.prettierrc` | Lint/format config |
 | `.vscodeignore` | VSIX exclusions |
 | `.cosmosignore` | Repository's own visualization exclusions |
@@ -28,6 +30,7 @@ Tracked files (excluding generated `out/`, assets and lockfile). Keep this curre
 | `core/fileTree.ts` | Workspace walk, exclusions, star tree assembly |
 | `core/dependencyParser.ts` | Settings loading, parser dispatch, dependency orchestration |
 | `core/parseCache.ts` | In-memory per-file parse cache |
+| `core/coverage.ts` | LCOV/Cobertura parsing and path normalization |
 | `core/cosmosCache.ts` | `.cosmos.cache` read/write/fingerprint |
 | `core/cosmosFile.ts` | `.cosmos` settings file |
 | `core/exclusionManager.ts` | `.cosmosignore` / `.gitignore` handling |
@@ -50,6 +53,8 @@ Tracked files (excluding generated `out/`, assets and lockfile). Keep this curre
 | `index.html`, `style.css` | Shell and styles (design tokens) |
 | `bridge/messageBridge.ts` | `acquireVsCodeApi` wrapper |
 | `universe/Universe.ts` | Three.js scene, focus/selection/camera/rings/UI |
+| `universe/pathfinding.ts` | BFS dependency pathfinding and common-ancestor search |
+| `universe/rings.ts` | Ring overlay manager (selection, uncommitted, traces) |
 | `universe/DependencyLine.ts` | Quadratic Bézier dependency curves |
 | `universe/Star.ts`, `Planet.ts` | Star/planet meshes and color map |
 
@@ -66,6 +71,10 @@ Tracked files (excluding generated `out/`, assets and lockfile). Keep this curre
 | `unit/sanitize.test.ts` | `stripComments` |
 | `unit/parsers-false-positive.test.ts` | Comment/string false-positive guards per parser |
 | `unit/parse-cache.test.ts` | Per-file parse cache invalidation |
+| `unit/coverage.test.ts` | LCOV/Cobertura parsing and path keys |
+| `unit/coverage-reader.test.ts` | Multi-root coverage report reading |
+| `unit/cache-reuse.test.ts` | `selectReusableFileDeps` cache reuse rules |
+| `unit/cross-root.test.ts` | Multi-root cross-root dependency resolution and parse cache |
 
 ## `scripts/`
 

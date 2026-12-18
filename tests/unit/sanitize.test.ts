@@ -52,4 +52,12 @@ describe('stripComments', () => {
     expect(output).not.toContain('a.png');
     expect(output).toContain('b.png');
   });
+
+  it('keeps PHP 8 attributes while blanking `#` comments', () => {
+    const input = '#[Route("/api")]\n# import fake\nuse Real\\Thing;';
+    const output = stripComments(input, { line: ['#'] });
+    expect(output).toContain('#[Route("/api")]');
+    expect(output).not.toContain('import fake');
+    expect(output).toContain('use Real\\Thing;');
+  });
 });

@@ -127,6 +127,10 @@ export function stripComments(content: string, syntax: CommentSyntax): string {
       if (!content.startsWith(marker, i)) {
         continue;
       }
+      // PHP 8 attributes (`#[Route(...)]`) share `#` with line comments.
+      if (marker === '#' && content[i + 1] === '[') {
+        continue;
+      }
       const newlineIndex = content.indexOf('\n', i + marker.length);
       const stop = newlineIndex === -1 ? content.length : newlineIndex;
       out.push(blank(content.slice(i, stop)));

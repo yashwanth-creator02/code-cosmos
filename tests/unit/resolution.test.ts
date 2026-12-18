@@ -73,6 +73,20 @@ describe('resolveImport', () => {
     expect(resolveImport('react', 'src/index.ts', { aliases: {} }, makeIndex())).toBeNull();
   });
 
+  it('resolves aliases whose target climbs out of a subdirectory', () => {
+    const index = {
+      'src/index.ts': 'src/index.ts',
+      '../shared/utils.ts': 'shared:utils.ts',
+    };
+    const resolved = resolveImport(
+      '@shared/utils',
+      'src/index.ts',
+      { aliases: { '@shared/*': ['../shared/*'] } },
+      index
+    );
+    expect(resolved?.targetId).toBe('shared:utils.ts');
+  });
+
   it('strips query/hash decorations', () => {
     const resolved = resolveImport(
       './utils?raw',

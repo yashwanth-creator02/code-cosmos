@@ -1,6 +1,7 @@
 // src/extension.ts
 
 import * as vscode from 'vscode';
+import * as path from 'path';
 import { initLogger, logger } from './utils/logger';
 import { buildFileTree } from './core/fileTree';
 import { CosmosPanel } from './panel/CosmosPanel';
@@ -11,9 +12,12 @@ import {
   computeFingerprint,
   fingerprintsMatch,
   makeProjectId,
+  selectReusableFileDeps,
   FingerprintResult,
 } from './core/cosmosCache';
 import { ProgressCallback, noopProgress } from './core/progress';
+import { resolveCrossRootDependencies, loadResolutionSettings } from './core/dependencyParser';
+import { coverageKey, parseCobertura, parseLcov } from './core/coverage';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -63,6 +67,64 @@ function translateStarTree(
     },
     childNodes: node.childNodes.map((child) => translateStarTree(child, prefix, offset)),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Coverage
+// ---------------------------------------------------------------------------
+
+/**
+ * Reads test coverage data from common coverage report files in each workspace folder.
+ *
+ * Supports:
+ *   - LCOV (`coverage/lcov.info`, `coverage/lcov/lcov.info`, `lcov.info` at root)
+ *   - Cobertura XML (`coverage/cobertura.xml`, `coverage/cobertura-coverage.xml`, `cobertura.xml` at root)
+ *
+ * Report paths (commonly relative to the workspace root) are normalized with
+ * {@link coverageKey}, matching the absolute `CosmosFile.path` values used at lookup.
+ *
+ * @param workspaceFolders The workspace folders to search.
+ * @returns A Map of normalized absolute file path to coverage percentage (0-100).
+ */
+export async function readCoverageMap(
+  workspaceFolders: readonly vscode.WorkspaceFolder[]
+): Promise<Map<string, number>> {
+  const coverageMap = new Map<string, number>();
+
+  for (const folder of workspaceFolders) {
+    const root = folder.uri.fsPath;
+    const coverageCandidates = [
+      path.join(root, 'coverage', 'lcov.info'),
+      path.join(root, 'coverage', 'lcov', 'lcov.info'),
+      path.join(root, 'lcov.info'),
+      path.join(root, 'coverage', 'cobertura.xml'),
+      path.join(root, 'coverage', 'cobertura-coverage.xml'),
+      path.join(root, 'cobertura.xml'),
+    ];
+
+    // First report that exists in this folder wins; each folder has its own flag
+    // so a hit in one root does not skip report lookup for the remaining roots.
+    let loaded = false;
+    for (const candidate of coverageCandidates) {
+      if (loaded) {
+        break;
+      }
+      try {
+        const raw = await vscode.workspace.fs.readFile(vscode.Uri.file(candidate));
+        const content = Buffer.from(raw).toString('utf8');
+        if (candidate.endsWith('.xml')) {
+          parseCobertura(content, root, coverageMap);
+        } else {
+          parseLcov(content, root, coverageMap);
+        }
+        loaded = true;
+      } catch {
+        // Coverage file does not exist — try the next candidate.
+      }
+    }
+  }
+
+  return coverageMap;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,16 +194,32 @@ async function buildFileTreeCached(
       cache && cache.lastKnownGitHead === current.gitHead && cache.data.gitData?.available
         ? cache.data.gitData
         : undefined;
-    const data = await buildFileTree(folder, offset, onProgress, reuseGit);
-    await writeCosmosCache(folder, projectId, data, current);
+
+    const settings = await loadResolutionSettings(folder.uri.fsPath);
+    const settingsSignature = JSON.stringify(settings);
+    const reusableDeps = cache
+      ? selectReusableFileDeps(cache, current, settingsSignature)
+      : undefined;
+    const data = await buildFileTree(
+      folder,
+      offset,
+      onProgress,
+      reuseGit,
+      reusableDeps,
+      settings
+    );
+    await writeCosmosCache(folder, projectId, data, current, settingsSignature);
     return { data, fromCache: false };
   }
 
   // Force path — used by manual refresh. Still write a fresh cache afterwards
   // so the next normal load benefits from it.
-  const data = await buildFileTree(folder, offset, onProgress);
-  const fingerprint = await computeFingerprint(folder);
-  await writeCosmosCache(folder, projectId, data, fingerprint);
+  const [settings, fingerprint] = await Promise.all([
+    loadResolutionSettings(folder.uri.fsPath),
+    computeFingerprint(folder),
+  ]);
+  const data = await buildFileTree(folder, offset, onProgress, undefined, undefined, settings);
+  await writeCosmosCache(folder, projectId, data, fingerprint, JSON.stringify(settings));
   return { data, fromCache: false };
 }
 
@@ -166,6 +244,8 @@ export async function buildAllWorkspaces(
     starTree: null,
     gitData: null,
   };
+  // Coverage percentages keyed by absolute file path, shared across folders.
+  const coverage = await readCoverageMap(workspaceFolders);
 
   const totalFolders = workspaceFolders.length || 1;
   const galaxyRoots: StarNode[] = [];
@@ -200,7 +280,12 @@ export async function buildAllWorkspaces(
       allData.workspaceRoots[name] = root;
     }
     for (const [id, file] of Object.entries(data.files)) {
-      allData.files[prefix + id] = { ...file, id: prefix + id, folderId: prefix + file.folderId };
+      allData.files[prefix + id] = {
+        ...file,
+        id: prefix + id,
+        folderId: prefix + file.folderId,
+        coverage: coverage.get(coverageKey(file.path)),
+      };
     }
     for (const [id, folderData] of Object.entries(data.folders)) {
       allData.folders[prefix + id] = {
@@ -246,6 +331,16 @@ export async function buildAllWorkspaces(
 
   if (!allData.gitData) {
     allData.gitData = { branch: 'unknown', fileInfo: {}, available: false };
+  }
+
+  if (workspaceFolders.length > 1) {
+    // `fromCache` reflects the per-folder cache lookups; cross-root resolution
+    // uses its own in-memory parse cache and may still read files on the first run.
+    const crossRootDeps = await resolveCrossRootDependencies(
+      allData,
+      allData.workspaceRoots
+    );
+    allData.dependencies.push(...crossRootDeps);
   }
 
   return { data: allData, fromCache: allFromCache };

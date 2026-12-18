@@ -245,6 +245,7 @@
       <button id="minimap-btn" class="control-btn" title="Minimap (M)">🗺️</button>
       <button id="export-btn" class="control-btn" title="Screenshot (P)">📸</button>
       <button id="refresh-universe" class="control-btn" title="Refresh (Ctrl+U / F5)">🔄</button>
+      <button id="hud-btn" class="control-btn" title="Tactical HUD (V)">⚔️</button>
       <div style="width: 1px; height: 24px; background: var(--glass-border); margin: 0 4px"></div>
       <button
         id="reset-camera"
@@ -302,6 +303,33 @@
         "
         >Esc</span
       >
+    </div>
+
+    <!-- Tactical HUD — live camera stats overlay (V to toggle) -->
+    <div
+      id="hud-overlay"
+      class="glass-panel"
+      style="
+        position: fixed;
+        top: 20px;
+        left: 20px;
+        padding: 10px 14px;
+        font-family: 'Consolas', 'Courier New', monospace;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.8);
+        line-height: 1.7;
+        display: none;
+        z-index: 90;
+        pointer-events: none;
+        min-width: 210px;
+      "
+    >
+      <div style="opacity: 0.5; font-size: 9px; letter-spacing: 1px; margin-bottom: 4px">
+        TACTICAL HUD
+      </div>
+      <div id="hud-pos">POS --</div>
+      <div id="hud-target">TGT --</div>
+      <div id="hud-count">FILES --</div>
     </div>
 
     <!-- Mode Indicator -->
@@ -645,6 +673,8 @@
         "
         ><input type="checkbox" id="s-heatmap" /> 🔥 Git Churn Heatmap</label
       >
+      <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin-top: 4px"
+        ><input type="checkbox" id="s-coverage" /> Coverage Overlay</label
 
       <div style="margin-top: 20px; border-top: 1px solid var(--glass-border); padding-top: 16px">
         <label
@@ -706,7 +736,7 @@
         <kbd>G</kbd><span>Toggle settings panel</span> <kbd>M</kbd
         ><span>Toggle minimap overlay</span> <kbd>T</kbd><span>Toggle file type filters</span>
         <kbd>P</kbd><span>Capture high-res screenshot</span> <kbd>?</kbd
-        ><span>Open this command list</span> <kbd>W A S D</kbd><span>Fly (Pilot mode only)</span>
+        ><span>Open this command list</span> <kbd>V</kbd><span>Toggle tactical HUD</span> <kbd>W A S D</kbd><span>Fly (Pilot mode only)</span>
         <kbd>Q / E</kbd><span>Ascend / Descend (Pilot mode only)</span> <kbd>Shift</kbd
         ><span>Afterburners — speed boost</span> <kbd>Click</kbd
         ><span>Select / highlight planet or folder</span> <kbd>Alt+Click</kbd
