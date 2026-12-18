@@ -7,12 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.4.0] — 2026-12-18
+
 ### Added
 
+- Test coverage overlay: reads LCOV and Cobertura reports, tints planets green-to-red and shows coverage in tooltips; toggle in Settings and the Overlays panel
+- Tactical HUD (`V`): live camera position, controls target with distance, and file/selection counts
+- Multi-root cross-root dependency resolution: imports between workspace folders are now resolved and drawn
 - CI workflow (`.github/workflows/ci.yml`) running typecheck, lint, unit tests, build, bundle-size and package-content checks
 - `npm run check:size` and `npm run check:package` scripts with size budgets and VSIX contents verification
-- Unit tests for import resolution, JSONC/alias/go.mod config parsing, comment sanitization, per-parser false-positive guards, and the parse cache (53 tests)
-- `docs/ARCHITECTURE.md` and `docs/FILE_INVENTORY.md`
+- Unit test suite covering import resolution, JSONC/alias/go.mod config parsing, comment sanitization, per-parser false positives, parse caches, coverage parsing, cross-root resolution and cache reuse (71 tests)
+- `docs/ARCHITECTURE.md`, `docs/FILE_INVENTORY.md` and `docs/IMPROVEMENT_PLAN.md`
 
 ### Fixed
 
@@ -33,10 +40,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - Go imports are resolved against the module declared in `go.mod`, including block imports
-- Unchanged files reuse per-file parse results in memory (cleared when the file set or parser settings change)
+- Unchanged files reuse per-file parse results in memory (cleared when the file set or parser settings change); cross-root parses are cached separately
+- Resolution settings are loaded once per workspace build instead of twice
 - Extension bundle is minified outside watch mode (9.64 MB → 3.47 MB) with a 4 MB CI budget
 - Webview chunk-size warning limit raised to 700 kB to reflect the bundled three.js
 - ESLint now covers `webview/` as well as `src/`
+- Webview pathfinding and ring overlays extracted into `pathfinding.ts` and `rings.ts`
 
 ---
 

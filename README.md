@@ -82,6 +82,18 @@ Enable the git heatmap to colour-code your universe by commit activity. Frequent
 
 ---
 
+### Coverage Overlay — See What's Tested
+
+Enable **Coverage overlay** in Settings (`G`). Code Cosmos reads `coverage/lcov.info`, `lcov.info`, or Cobertura XML reports and tints planets from green (well covered) to red (untested). Hover a planet to see its exact percentage. Every workspace folder is checked independently in a multi-root workspace.
+
+---
+
+### Tactical HUD — Live Navigation Telemetry
+
+Press **`V`** or click the HUD button to show camera position, the controls target with distance, and counts of planets, stars and selected files while you fly.
+
+---
+
 ### Camera Bookmarks — Save Your Favourite Views
 
 Click **+ Save View** in the top-right to name and save your current camera position. Return with one click or **Ctrl+1–5**. Bookmarks persist in your `.cosmos` file per project.
@@ -168,6 +180,7 @@ code --install-extension Yashwanth.code-cosmos
 | `M`              | Toggle minimap                                               |
 | `G`              | Toggle settings panel                                        |
 | `T`              | Toggle file type filter                                      |
+| `V`              | Toggle tactical HUD                                          |
 | `H`              | Toggle keyboard shortcuts panel                              |
 | `?`              | Open onboarding guide                                        |
 | `Ctrl+1–5`       | Fly to camera bookmark 1–5                                   |
@@ -210,6 +223,7 @@ Open with **`G`** or the ⚙️ button. All settings are saved to your `.cosmos`
 | Folder labels    | On      | Folder names float above stars          |
 | Proximity labels | On      | File names fade in as camera approaches |
 | Git heatmap      | Off     | Colour files by commit frequency        |
+| Coverage overlay | Off     | Colour files by test coverage           |
 | Minimap          | Off     | 2D overhead map (also press M)          |
 | Legend           | On      | Dependency type colour key              |
 
@@ -298,13 +312,13 @@ Code Cosmos is designed to handle real projects, not just small demos.
 
 **Performance Mode** uses GPU instanced mesh rendering — all planets drawn in a single draw call, dramatically reducing GPU overhead on large repos.
 
-**The cache system** computes a lightweight fingerprint (file sizes, modification times, git HEAD) on every open. If nothing has changed, the expensive work (AST parsing and git log) is skipped entirely. Only a force-refresh (`Ctrl+U`) bypasses the cache.
+**The cache system** computes a lightweight fingerprint (file sizes, modification times, git HEAD) on every open. If nothing has changed, the expensive work (AST parsing and git log) is skipped entirely. Changed files are re-parsed individually; unchanged files reuse their previous parse results. Only a force-refresh (`Ctrl+U`) bypasses the cache.
 
 ---
 
 ## Known Limitations
 
-- **Monorepos** — each workspace folder renders as a separate galaxy. Cross-package dependencies between workspace roots are not yet visualised.
+- **Monorepos** — each workspace folder renders as a separate galaxy. Cross-root imports are resolved and drawn, but each folder still has its own central core rather than one merged hierarchy.
 - **Dynamic imports** — `import()` expressions and `require()` calls with variable paths cannot be statically resolved and will not appear as dependency lines.
 - **Very large repos (3,000+ files)** — even with Performance Mode, rendering and parsing will be slower on lower-end hardware. Excluding generated files and test fixtures via `.cosmosignore` helps significantly.
 
@@ -327,8 +341,8 @@ Code Cosmos is designed to handle real projects, not just small demos.
 | Spacing / repulsion slider                  | ✅ Shipped            |
 | Genesis animation on first load             | 🔜 Planned            |
 | Photon particle streams on dependency lines | 🔜 Planned            |
-| Tactical HUD panel                          | 🔜 Planned            |
-| Test coverage visualisation                 | 🔜 Planned            |
+| Tactical HUD panel                          | ✅ Shipped            |
+| Test coverage visualisation                 | ✅ Shipped            |
 | Drag-to-migrate files between folders       | 🔜 Planned (flagship) |
 
 See the [open issues](https://github.com/yashwanth-creator02/code-cosmos/issues) for the full list.
