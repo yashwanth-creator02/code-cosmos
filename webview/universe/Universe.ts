@@ -5,6 +5,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Star } from './Star';
 import { FILE_TYPE_COLORS } from './Planet';
 import { DependencyLine } from './DependencyLine';
+import { RingManager } from './rings';
+import { bfsPath, findClosestCommonAncestor } from './pathfinding';
 import { sendToExtension } from '../bridge/messageBridge';
 import {
   CosmosFolder,
@@ -43,6 +45,7 @@ const PRESETS = {
     performanceMode: false,
     showMinimap: false,
     showGitHeatmap: false,
+    showCoverage: false,
   },
   full: {
     showDirectLines: true,
@@ -60,6 +63,7 @@ const PRESETS = {
     performanceMode: false,
     showMinimap: true,
     showGitHeatmap: true,
+    showCoverage: true,
   },
   performance: {
     showDirectLines: true,
@@ -77,6 +81,7 @@ const PRESETS = {
     performanceMode: true,
     showMinimap: false,
     showGitHeatmap: false,
+    showCoverage: false,
   },
 };
 
@@ -143,6 +148,7 @@ function computePlanetScale(fileSize: number, minSize: number, maxSize: number):
 export class Universe {
   /** The THREE.js scene containing all objects. */
   private scene: THREE.Scene;
+  private rings!: RingManager;
   /** The perspective camera for viewing the universe. */
   private camera: THREE.PerspectiveCamera;
   /** The WebGL renderer for the scene. */
@@ -254,6 +260,14 @@ export class Universe {
   /** Whether navigation data has been loaded from the extension. */
   private navigationLoaded = false;
 
+  /** Whether the tactical HUD overlay is visible. */
+  private hudVisible = false;
+  /** Cached HUD elements, looked up once in initHud instead of every frame. */
+  private hudOverlay: HTMLElement | null = null;
+  private hudPosEl: HTMLElement | null = null;
+  private hudTargetEl: HTMLElement | null = null;
+  private hudCountEl: HTMLElement | null = null;
+
   /**
    * Initializes the Universe with a canvas and sets up the 3D scene.
    *
@@ -261,6 +275,7 @@ export class Universe {
    */
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new THREE.Scene();
+    this.rings = new RingManager(this.scene);
     // Deep space color — slightly blue-tinted black feels more like space
     this.scene.background = new THREE.Color(0x020408);
     this.scene.fog = new THREE.FogExp2(0x020408, 0.00005);
@@ -355,6 +370,7 @@ export class Universe {
     this.initCameraBookmarks();
     this.initMultiSelect();
     this.initOnscreenEsc();
+    this.initHud();
     this.addBackgroundStars();
     this.animate();
   }
@@ -458,9 +474,9 @@ export class Universe {
     this.lines.forEach((line) => this.disposeSceneObject(line.line));
     this.planetLabels.forEach((label) => this.disposeSceneObject(label));
     this.centralObjects.forEach((object) => this.disposeSceneObject(object));
-    this.disposeRingMap(this.uncommittedRings);
-    this.disposeRingMap(this.compressionRings);
-    this.disposeRingMap(this.selectionHighlights);
+    this.rings.disposeAll(this.uncommittedRings);
+    this.rings.disposeAll(this.compressionRings);
+    this.rings.disposeAll(this.selectionHighlights);
     this.clearPathTrace(false);
 
     this.stars.clear();
@@ -916,7 +932,7 @@ export class Universe {
         } else {
           this.focusedStarId = folderId;
           const exitBtn = document.getElementById('exit-focus-btn');
-          if (exitBtn) exitBtn.style.display = 'flex';
+          if (exitBtn) {exitBtn.style.display = 'flex';}
           // Apply dimming but don't fly
           const folder = this.data?.folders[folderId];
           if (folder) {
@@ -924,7 +940,7 @@ export class Universe {
             this.planets.forEach((planet, fileId) => {
               const isConnected = folderFileIds.has(fileId);
               const color = new THREE.Color(planet.color);
-              if (!isConnected) color.multiplyScalar(0.08);
+              if (!isConnected) {color.multiplyScalar(0.08);}
               this.planetInstanceMesh!.setColorAt(planet.instanceIndex, color);
             });
             this.planetInstanceMesh!.instanceColor!.needsUpdate = true;
@@ -1145,9 +1161,7 @@ export class Universe {
     if (this.planetInstanceMesh) {
       intersectable.push(this.planetInstanceMesh);
     }
-    if (this.centralCore) {
-      intersectable.push(this.centralCore);
-    }
+    this.centralCores.forEach((core) => intersectable.push(core));
 
     const intersects = this.raycaster.intersectObjects(intersectable);
     if (intersects.length > 0) {
@@ -1229,7 +1243,7 @@ export class Universe {
         tooltip.style.display = 'block';
         tooltip.style.left = `${event.clientX + 15}px`;
         tooltip.style.top = `${event.clientY + 15}px`;
-        tooltip.innerHTML = `<div style="font-weight:700; font-size:14px; margin-bottom:4px;">${this.escapeHtml(file.name)}</div><div style="opacity:0.6; font-size:10px; text-transform:uppercase; letter-spacing:1px; margin-bottom:8px;">${this.escapeHtml(file.extension.toUpperCase())} File</div><div style="display:grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size:11px;"><span style="opacity:0.7;">Direct Deps</span><span style="font-weight:600;">${dependsOn} out / ${dependedBy} in</span><span style="opacity:0.7;">Indirect Chains</span><span style="font-weight:600;">${indirectCount}</span>${isCircular ? '<span colspan="2" style="color:#FF1744; font-size:10px; font-weight:600; margin-top:4px;">⚠️ Part of circular chain</span>' : ''}</div>${gitHtml}`;
+        tooltip.innerHTML = `<div style="font-weight:700; font-size:14px; margin-bottom:4px;">${this.escapeHtml(file.name)}</div><div style="opacity:0.6; font-size:10px; text-transform:uppercase; letter-spacing:1px; margin-bottom:8px;">${this.escapeHtml(file.extension.toUpperCase())} File</div><div style="display:grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size:11px;"><span style="opacity:0.7;">Direct Deps</span><span style="font-weight:600;">${dependsOn} out / ${dependedBy} in</span><span style="opacity:0.7;">Indirect Chains</span><span style="font-weight:600;">${indirectCount}</span>${isCircular ? '<span colspan="2" style="color:#FF1744; font-size:10px; font-weight:600; margin-top:4px;">⚠️ Part of circular chain</span>' : ''}${file.coverage !== undefined ? `<span style="opacity:0.7;">Coverage</span><span style="font-weight:600; color:${file.coverage >= 80 ? '#00e676' : file.coverage >= 50 ? '#ffab00' : '#ff5252'};">${file.coverage.toFixed(1)}%</span>` : ''}</div>${gitHtml}`;
         return;
       }
     }
@@ -1630,6 +1644,10 @@ export class Universe {
         sp.style.display = isOpen ? 'none' : 'block';
         btn?.classList.toggle('active', !isOpen);
       }
+      if ((e.key === 'v' || e.key === 'V') && !isTyping && !e.ctrlKey) {
+        const btn = document.getElementById('hud-btn');
+        btn?.click();
+      }
       if ((e.ctrlKey && (e.key === 'u' || e.key === 'U')) || e.key === 'F5') {
         e.preventDefault();
         sendToExtension({ type: 'REFRESH' });
@@ -1684,7 +1702,7 @@ export class Universe {
     // Arrow key navigation through search results
     input.addEventListener('keydown', (e) => {
       const items = results.querySelectorAll('.search-result') as NodeListOf<HTMLElement>;
-      if (!items.length) return;
+      if (!items.length) {return;}
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -2272,15 +2290,20 @@ export class Universe {
     // Beacon chip — check every frame whether active file is off-screen
     this.updateBeaconChip();
 
+    // Tactical HUD — update live camera stats (only when visible)
+    if (this.hudVisible) {
+      this.updateHud();
+    }
+
     // Ring orientation — always face camera. Position is updated in the animation
     // block above when animation is on; here we update orientation for all rings
     // so they face correctly even when animation is off.
     const ringPulse = 0.6 + Math.sin(Date.now() * 0.005) * 0.3;
-    this.updatePlanetRings(this.uncommittedRings, ringPulse);
+    this.rings.update(this.uncommittedRings, this.planets, this.camera, ringPulse);
     const compressPulse = 0.3 + Math.sin(Date.now() * 0.002) * 0.15;
-    this.updatePlanetRings(this.compressionRings, compressPulse);
+    this.rings.update(this.compressionRings, this.planets, this.camera, compressPulse);
     const selectionPulse = 0.7 + Math.sin(Date.now() * 0.004) * 0.2;
-    this.updatePlanetRings(this.selectionHighlights, selectionPulse);
+    this.rings.update(this.selectionHighlights, this.planets, this.camera, selectionPulse);
 
     this.renderer.render(this.scene, this.camera);
     this.drawMinimap();
@@ -2318,6 +2341,9 @@ export class Universe {
     });
   }
 
+  private readonly tmpPathMid = new THREE.Vector3();
+  private readonly tmpPathControl = new THREE.Vector3();
+
   /**
    * Redraws path-trace overlay lines as their endpoint planets orbit.
    */
@@ -2325,22 +2351,22 @@ export class Universe {
     // Path trace lines store endpoint planet IDs in userData set during drawPathTrace
     this.pathTraceLines.forEach((line) => {
       const { fromId, toId } = line.userData as { fromId?: string; toId?: string };
-      if (!fromId || !toId) return;
+      if (!fromId || !toId) {return;}
       const from = this.planets.get(fromId);
       const to = this.planets.get(toId);
-      if (!from || !to) return;
+      if (!from || !to) {return;}
 
       const SEGMENTS = 16;
       const fromPos = from.position;
       const toPos = to.position;
 
       // Recompute control point (same logic as drawPathTrace)
-      const mid = new THREE.Vector3().addVectors(fromPos, toPos).multiplyScalar(0.5);
+      const mid = this.tmpPathMid.addVectors(fromPos, toPos).multiplyScalar(0.5);
       const sourceStar = this.stars.get(from.file.folderId);
       const targetStar = this.stars.get(to.file.folderId);
       const control =
         sourceStar && targetStar
-          ? new THREE.Vector3()
+          ? this.tmpPathControl
               .addVectors(sourceStar.mesh.position, targetStar.mesh.position)
               .multiplyScalar(0.5)
           : mid;
@@ -2593,6 +2619,58 @@ export class Universe {
   }
 
   /**
+   * Initializes the tactical HUD overlay (toggled by the V shortcut and the
+   * HUD button). The V key itself is handled alongside the other shortcuts
+   * in `initSearch`, so it is not bound a second time here.
+   */
+  private initHud(): void {
+    const btn = document.getElementById('hud-btn');
+    if (!btn) {
+      return;
+    }
+    this.hudOverlay = document.getElementById('hud-overlay');
+    this.hudPosEl = document.getElementById('hud-pos');
+    this.hudTargetEl = document.getElementById('hud-target');
+    this.hudCountEl = document.getElementById('hud-count');
+    const toggleHud = () => {
+      this.hudVisible = !this.hudVisible;
+      if (this.hudOverlay) {
+        this.hudOverlay.style.display = this.hudVisible ? 'block' : 'none';
+      }
+      btn.classList.toggle('active', this.hudVisible);
+      if (!this.hudVisible) {
+        return;
+      }
+      // First paint immediately so the overlay isn't blank for a frame.
+      this.updateHud();
+    };
+    btn.addEventListener('click', toggleHud);
+  }
+
+  /**
+   * Refreshes the tactical HUD text with live camera data.
+   */
+  private updateHud(): void {
+    const posEl = this.hudPosEl;
+    const targetEl = this.hudTargetEl;
+    const countEl = this.hudCountEl;
+    if (!posEl || !targetEl || !countEl) {
+      return;
+    }
+    const p = this.camera.position;
+    const t = this.controls.target;
+    const fmt = (v: THREE.Vector3) =>
+      `${v.x.toFixed(1)}, ${v.y.toFixed(1)}, ${v.z.toFixed(1)}`;
+    const dist = p.distanceTo(t);
+    posEl.textContent = `POS  ${fmt(p)}`;
+    targetEl.textContent = `TGT  ${fmt(t)}  Δ${dist.toFixed(1)}`;
+    const planetCount = this.planets.size;
+    const starCount = this.stars.size;
+    const selected = this.selectedPlanetIds.size;
+    countEl.textContent = `PLN ${planetCount}  STAR ${starCount}  SEL ${selected}`;
+  }
+
+  /**
    * Toggles the selection state of a planet.
    *
    * @param fileId - The ID of the file to toggle selection for.
@@ -2630,14 +2708,16 @@ export class Universe {
       return;
     }
     // Gold ring — distinct from orange (uncommitted) and cyan (compression)
-    this.addRing(
+    this.rings.add(
       this.selectionHighlights,
       fileId,
-      planet.baseScale * 2.8,
-      planet.baseScale * 3.3,
-      0xffd700,
-      0.85,
-      32,
+      {
+        inner: planet.baseScale * 2.8,
+        outer: planet.baseScale * 3.3,
+        color: 0xffd700,
+        opacity: 0.85,
+        segments: 32,
+      },
       planet.position
     );
   }
@@ -2689,17 +2769,17 @@ export class Universe {
     });
 
     // BFS forward from sourceId
-    const path = this.bfsPath(adj, sourceId, targetId);
+    const path = bfsPath(adj, sourceId, targetId);
 
     if (path) {
       this.drawPathTrace(path, 0xffd700); // gold path
       this.showPathBreadcrumb(path);
     } else {
       // No direct path — find closest common ancestor
-      const cca = this.findClosestCommonAncestor(adj, sourceId, targetId);
+      const cca = findClosestCommonAncestor(adj, sourceId, targetId);
       if (cca) {
-        const pathA = this.bfsPath(adj, sourceId, cca) ?? [sourceId, cca];
-        const pathB = this.bfsPath(adj, targetId, cca) ?? [targetId, cca];
+        const pathA = bfsPath(adj, sourceId, cca) ?? [sourceId, cca];
+        const pathB = bfsPath(adj, targetId, cca) ?? [targetId, cca];
         this.drawPathTrace(pathA, 0xffd700);
         this.drawPathTrace(pathB, 0xff9800); // orange for second path
         this.showPathBreadcrumb([...pathA, '...shared...', ...pathB.reverse()]);
@@ -2707,81 +2787,6 @@ export class Universe {
         this.showPathBreadcrumb(null); // no connection found
       }
     }
-  }
-
-  /**
-   * Finds the shortest path between two nodes in the dependency graph using BFS.
-   *
-   * @param adj - The adjacency list of the graph.
-   * @param from - The ID of the starting node.
-   * @param to - The ID of the target node.
-   * @returns An array of node IDs representing the path, or null if no path exists.
-   */
-  private bfsPath(adj: Map<string, string[]>, from: string, to: string): string[] | null {
-    const visited = new Set<string>([from]);
-    const queue: string[][] = [[from]];
-    let safety = 0;
-    while (queue.length > 0 && safety++ < 10000) {
-      const path = queue.shift()!;
-      const node = path[path.length - 1];
-      for (const neighbor of adj.get(node) ?? []) {
-        if (neighbor === to) {
-          return [...path, neighbor];
-        }
-        if (!visited.has(neighbor)) {
-          visited.add(neighbor);
-          queue.push([...path, neighbor]);
-        }
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Finds the closest common ancestor of two nodes in the dependency graph.
-   *
-   * @param adj - The adjacency list of the graph.
-   * @param a - The ID of the first node.
-   * @param b - The ID of the second node.
-   * @returns The ID of the closest common ancestor, or null if none exists.
-   */
-  private findClosestCommonAncestor(
-    adj: Map<string, string[]>,
-    a: string,
-    b: string
-  ): string | null {
-    // Collect all ancestors of A (files that A transitively imports)
-    const ancestorsA = new Set<string>();
-    const dfsA = (node: string, depth: number) => {
-      if (depth > 20) {
-        return;
-      }
-      for (const neighbor of adj.get(node) ?? []) {
-        if (!ancestorsA.has(neighbor)) {
-          ancestorsA.add(neighbor);
-          dfsA(neighbor, depth + 1);
-        }
-      }
-    };
-    dfsA(a, 0);
-
-    // Find first ancestor of B that's also in A's ancestors
-    const queue = [b];
-    const visited = new Set<string>([b]);
-    let safety = 0;
-    while (queue.length > 0 && safety++ < 5000) {
-      const node = queue.shift()!;
-      for (const neighbor of adj.get(node) ?? []) {
-        if (ancestorsA.has(neighbor)) {
-          return neighbor; // first common ancestor found
-        }
-        if (!visited.has(neighbor)) {
-          visited.add(neighbor);
-          queue.push(neighbor);
-        }
-      }
-    }
-    return null;
   }
 
   /**
@@ -3546,6 +3551,7 @@ export class Universe {
     bindCheckbox('s-performance', 'performanceMode');
     bindCheckbox('s-minimap', 'showMinimap');
     bindCheckbox('s-heatmap', 'showGitHeatmap');
+    bindCheckbox('s-coverage', 'showCoverage');
     bindSlider('s-speed', 'orbitalSpeed', 'speed-val');
     bindSlider('s-spacing', 'spacingFactor', 'spacing-val', true); // rebuild=true — repositions everything
     document.querySelectorAll('.preset-btn').forEach((btn) => {
@@ -3591,6 +3597,7 @@ export class Universe {
     set('s-bg-stars', this.settings.showBackgroundStars);
     set('s-fog', this.settings.enableFog);
     set('s-legend', this.settings.showLegend);
+    set('s-coverage', this.settings.showCoverage);
     set('s-performance', this.settings.performanceMode);
     set('s-minimap', this.settings.showMinimap);
     const speedEl = document.getElementById('s-speed') as HTMLInputElement;
@@ -3658,7 +3665,7 @@ export class Universe {
    * Captures a high-resolution image of the current 3D scene and sends it to the extension.
    * Temporarily hides UI elements before capture.
    */
-  private exportImage(): void {
+  public exportImage(): void {
     const uiElements = [
       'tooltip',
       'search-container',
@@ -3828,6 +3835,15 @@ export class Universe {
         }
       }
 
+      // Coverage tint: green-to-red gradient based on percentage.
+      // Only applies when the user has the coverage overlay enabled. When both
+      // coverage and git heatmap toggles are on, coverage takes precedence.
+      if (this.settings.showCoverage && planet.file.coverage !== undefined) {
+        const pct = Math.max(0, Math.min(1, planet.file.coverage / 100));
+        // 0% = red (hsl 0), 100% = green (hsl 0.33)
+        color.setHSL(pct * 0.33, 0.85, 0.45 + pct * 0.15);
+      }
+
       this.updateInstance(
         planet.instanceIndex,
         planet.position,
@@ -3860,88 +3876,34 @@ export class Universe {
    * @param segments - Ring curve segments.
    * @param position - Initial position.
    */
-  private addRing(
-    map: Map<string, THREE.Mesh>,
-    fileId: string,
-    inner: number,
-    outer: number,
-    color: number,
-    opacity: number,
-    segments: number,
-    position: THREE.Vector3
-  ): void {
-    if (map.has(fileId)) {
-      return;
-    }
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(inner, outer, segments),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-        side: THREE.DoubleSide,
-      })
-    );
-    ring.position.copy(position);
-    map.set(fileId, ring);
-    this.scene.add(ring);
-  }
-
-  /**
-   * Per-frame update for a ring map: follow the planet, face the camera, pulse opacity.
-   *
-   * @param map - The ring map to update.
-   * @param opacity - Opacity for this frame.
-   */
-  private updatePlanetRings(map: Map<string, THREE.Mesh>, opacity: number): void {
-    map.forEach((ring, fileId) => {
-      const p = this.planets.get(fileId);
-      if (p) {
-        ring.position.copy(p.position);
-      }
-      ring.quaternion.copy(this.camera.quaternion);
-      (ring.material as THREE.MeshBasicMaterial).opacity = opacity;
-    });
-  }
-
-  /**
-   * Removes and disposes every ring in a ring map.
-   *
-   * @param map - The ring map to dispose.
-   */
-  private disposeRingMap(map: Map<string, THREE.Mesh>): void {
-    map.forEach((ring) => {
-      this.scene.remove(ring);
-      (ring.material as THREE.MeshBasicMaterial).dispose();
-      ring.geometry.dispose();
-    });
-    map.clear();
-  }
-
   private addCompressionRing(fileId: string, position: THREE.Vector3, planetScale: number): void {
     // A thin pulsing band — distinct from uncommitted ring (orange).
     // Cyan color signals "this planet is rendered smaller than its true size."
-    this.addRing(
+    this.rings.add(
       this.compressionRings,
       fileId,
-      planetScale * 2.4,
-      planetScale * 2.7,
-      0x00e5ff,
-      0.45,
-      32,
+      {
+        inner: planetScale * 2.4,
+        outer: planetScale * 2.7,
+        color: 0x00e5ff,
+        opacity: 0.45,
+        segments: 32,
+      },
       position
     );
   }
 
   private addUncommittedRing(fileId: string, position: THREE.Vector3, planetScale: number): void {
-    this.addRing(
+    this.rings.add(
       this.uncommittedRings,
       fileId,
-      2.2 * planetScale,
-      2.8 * planetScale,
-      0xff8c00,
-      0.8,
-      16,
+      {
+        inner: 2.2 * planetScale,
+        outer: 2.8 * planetScale,
+        color: 0xff8c00,
+        opacity: 0.8,
+        segments: 16,
+      },
       position
     );
   }

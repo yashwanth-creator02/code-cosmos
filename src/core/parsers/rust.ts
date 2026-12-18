@@ -7,6 +7,7 @@ import {
 } from '../../types';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { normalizePath } from './utils';
+import { C_STYLE_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for Rust files to extract module dependencies.
@@ -25,9 +26,10 @@ export class RustParser implements LanguageParser {
     const deps: CosmosDependency[] = [];
     const sourceDir = normalizePath(fileId).replace(/\/[^\/]+$/, '');
 
+    const scannable = stripComments(content, C_STYLE_COMMENTS);
     const modRegex = /^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm;
     let match: RegExpExecArray | null;
-    while ((match = modRegex.exec(content)) !== null) {
+    while ((match = modRegex.exec(scannable)) !== null) {
       const modName = match[1];
       const candidates = [`${sourceDir}/${modName}.rs`, `${sourceDir}/${modName}/mod.rs`];
       for (const candidate of candidates) {

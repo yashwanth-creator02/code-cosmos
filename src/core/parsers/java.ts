@@ -6,6 +6,7 @@ import {
 } from '../../types';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { getPosition } from './utils';
+import { C_STYLE_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for Java and Kotlin files that identifies dependencies based on import statements.
@@ -26,10 +27,11 @@ export class JavaParser implements LanguageParser {
   parse(context: ParserContext): CosmosDependency[] {
     const { content, fileId, javaPackageIndex } = context;
     const deps: CosmosDependency[] = [];
+    const scannable = stripComments(content, C_STYLE_COMMENTS);
     const importRegex = /^\s*import\s+(?:static\s+)?([\w.]+)(\.\*)?\s*;/gm;
 
     let match: RegExpExecArray | null;
-    while ((match = importRegex.exec(content)) !== null) {
+    while ((match = importRegex.exec(scannable)) !== null) {
       const importPath = match[1];
       const wildcardTargets = match[2]
         ? this.resolveJavaWildcardImport(importPath, javaPackageIndex)
@@ -65,7 +67,7 @@ export class JavaParser implements LanguageParser {
     // Kotlin specific imports
     if (fileId.endsWith('.kt') || fileId.endsWith('.kts')) {
       const kotlinRegex = /^\s*import\s+([\w.]+)(\.*)?\s*$/gm;
-      while ((match = kotlinRegex.exec(content)) !== null) {
+      while ((match = kotlinRegex.exec(scannable)) !== null) {
         const importPath = match[1];
         const resolved = this.resolveJavaImport(importPath, javaPackageIndex);
         if (resolved && resolved !== fileId) {

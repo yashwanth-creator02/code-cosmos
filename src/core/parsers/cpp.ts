@@ -5,8 +5,10 @@ import {
   DependencyResolutionKind,
   DependencyLayer,
 } from '../../types';
+import * as path from 'path';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { normalizePath } from './utils';
+import { C_STYLE_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for C and C++ source and header files.
@@ -28,11 +30,15 @@ export class CCppParser implements LanguageParser {
     const deps: CosmosDependency[] = [];
     const sourceDir = normalizePath(fileId).replace(/\/[^\/]+$/, '');
 
+    const scannable = stripComments(content, C_STYLE_COMMENTS);
     const includeRegex = /^\s*#\s*include\s+"([^"]+)"/gm;
     let match: RegExpExecArray | null;
-    while ((match = includeRegex.exec(content)) !== null) {
+    while ((match = includeRegex.exec(scannable)) !== null) {
       const includePath = match[1];
-      const candidates = [normalizePath(`${sourceDir}/${includePath}`), normalizePath(includePath)];
+      const candidates = [
+        normalizePath(path.posix.join(sourceDir, includePath)),
+        normalizePath(includePath),
+      ];
       for (const candidate of candidates) {
         const resolved = normalizedFileIds[candidate];
         if (resolved && resolved !== fileId) {

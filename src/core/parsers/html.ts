@@ -14,6 +14,7 @@ import {
   getPosition,
 } from './utils';
 import * as path from 'path';
+import { HTML_COMMENTS, stripComments } from './sanitize';
 
 /**
  * List of HTML attributes that typically contain file references.
@@ -38,11 +39,12 @@ export class HtmlParser implements LanguageParser {
   parse(context: ParserContext): CosmosDependency[] {
     const { content, fileId, settings, normalizedFileIds } = context;
     const deps: CosmosDependency[] = [];
+    const scannable = stripComments(content, HTML_COMMENTS);
     const attributePattern = HTML_REFERENCE_ATTRIBUTES.join('|').replace(/:/g, '\\:');
     const refRegex = new RegExp(`\\b(?:${attributePattern})\\s*=\\s*["']([^"']+)["']`, 'gi');
 
     let match: RegExpExecArray | null;
-    while ((match = refRegex.exec(content)) !== null) {
+    while ((match = refRegex.exec(scannable)) !== null) {
       const refPath = match[1];
       if (isExternalSpecifier(refPath)) {
         continue;
@@ -70,7 +72,7 @@ export class HtmlParser implements LanguageParser {
 
     const srcsetRegex = /\bsrcset\s*=\s*["']([^"']+)["']/gi;
     let srcsetMatch: RegExpExecArray | null;
-    while ((srcsetMatch = srcsetRegex.exec(content)) !== null) {
+    while ((srcsetMatch = srcsetRegex.exec(scannable)) !== null) {
       for (const refPath of this.parseSrcset(srcsetMatch[1])) {
         if (isExternalSpecifier(refPath)) {
           continue;

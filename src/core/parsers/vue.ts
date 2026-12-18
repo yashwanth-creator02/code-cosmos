@@ -8,6 +8,7 @@ import {
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { normalizePath } from './utils';
 import { JavaScriptParser } from './javascript';
+import { HTML_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for Vue Single File Components (.vue).
@@ -26,14 +27,16 @@ export class VueParser implements LanguageParser {
   parse(context: ParserContext): CosmosDependency[] {
     const { content, fileId, normalizedFileIds } = context;
     const deps: CosmosDependency[] = [];
+    const scannable = stripComments(content, HTML_COMMENTS);
 
-    const scriptMatch = content.match(/<script[^>]*>([\s\S]*?)<\/script>/);
-    if (scriptMatch) {
+    const scriptRegex = /<script[^>]*>([\s\S]*?)<\/script>/g;
+    let scriptMatch: RegExpExecArray | null;
+    while ((scriptMatch = scriptRegex.exec(scannable)) !== null) {
       deps.push(...this.jsParser.parse({ ...context, content: scriptMatch[1] }));
     }
 
     const sourceDir = normalizePath(fileId).replace(/\/[^\/]+$/, '');
-    const templateMatch = content.match(/<template[^>]*>([\s\S]*?)<\/template>/);
+    const templateMatch = scannable.match(/<template[^>]*>([\s\S]*?)<\/template>/);
     if (templateMatch) {
       const tagRegex = /<([A-Z][a-zA-Z0-9]+)/g;
       let match: RegExpExecArray | null;

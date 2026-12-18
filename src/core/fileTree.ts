@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { promises as fsPromises } from 'fs';
 import pLimit from 'p-limit';
-import { CosmosData, CosmosFile, CosmosFolder, FileType, GitData, StarNode } from '../types';
+import { CosmosData, CosmosDependency, CosmosFile, CosmosFolder, FileType, GitData, StarNode } from '../types';
 import { buildExclusionList, shouldExclude } from './exclusionManager';
 import { logger } from '../utils/logger';
 import {
@@ -16,6 +16,7 @@ import {
 } from './dependencyParser';
 import { readGitData } from './gitReader';
 import { ProgressCallback, noopProgress } from './progress';
+import { ParserSettings } from './parsers';
 
 /**
  * Maps a file extension to its corresponding FileType.
@@ -324,13 +325,17 @@ export function buildStarTree(
  * @param offset - Optional 3D offset for the entire workspace.
  * @param onProgress - Optional callback to report build progress.
  * @param reuseGitData - Previously computed git data to reuse when git HEAD is unchanged.
+ * @param reusedFileDeps - Previously persisted per-file direct dependencies to reuse.
+ * @param settings - Preloaded resolution settings; loaded from disk when omitted.
  * @returns A promise resolving to the complete CosmosData object.
  */
 export async function buildFileTree(
   workspaceFolder: vscode.WorkspaceFolder,
   offset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
   onProgress: ProgressCallback = noopProgress,
-  reuseGitData?: GitData
+  reuseGitData?: GitData,
+  reusedFileDeps?: Record<string, CosmosDependency[]>,
+  settings?: ParserSettings
 ): Promise<CosmosData> {
   const workspaceRoot = workspaceFolder.uri.fsPath;
   const workspaceName = workspaceFolder.name || path.basename(workspaceRoot);
@@ -364,7 +369,13 @@ export async function buildFileTree(
   onProgress('scan', 1, 1);
 
   logger.log('File tree complete. Parsing dependencies...');
-  const directDeps = await parseDependencies(data, workspaceRoot, onProgress);
+  const directDeps = await parseDependencies(
+    data,
+    workspaceRoot,
+    onProgress,
+    reusedFileDeps,
+    settings
+  );
   const indirectDeps = computeIndirectDependencies(directDeps);
   const circularDeps = detectCircularDependencies(directDeps);
   const layer3Deps = computeLayer3Dependencies(directDeps);

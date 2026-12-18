@@ -138,6 +138,8 @@ export interface CosmosFile {
   size: number;
   /** ID of the folder containing this file */
   folderId: string;
+  /** Test coverage percentage (0-100), if coverage data was loaded */
+  coverage?: number;
 }
 
 /**
@@ -292,6 +294,8 @@ export interface SettingsState {
   showMinimap: boolean;
   /** Show the visual legend */
   showLegend: boolean;
+  /** Show per-file test coverage tint on planets */
+  showCoverage: boolean;
 
   /** Show background starfield */
   showBackgroundStars: boolean;
@@ -326,6 +330,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   showGitHeatmap: false,
   showMinimap: false,
   showLegend: true,
+  showCoverage: false,
 
   showBackgroundStars: true,
   enableFog: true,

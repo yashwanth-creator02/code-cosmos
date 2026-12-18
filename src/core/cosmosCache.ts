@@ -21,23 +21,23 @@
 //   git log are skipped entirely. If it doesn't match (files changed, git HEAD
 //   moved), we fall through to a full buildFileTree() and write a fresh cache.
 //
-// WHAT IS NOT IMPLEMENTED (deliberately, see design discussion):
-//   - Incremental re-parse of only the changed files. A fingerprint mismatch
-//     still triggers a full rebuild of that workspace. This is the next
-//     logical step but is a substantially larger change (surgical dependency
-//     graph updates) — left for a future pass once this caching layer is
-//     proven in practice.
+// INCREMENTAL PARSE (schema v2):
+//   When only some files changed, unchanged files reuse their direct dependency
+//   results from `directDependencies` (keyed by file ID) instead of being read
+//   and parsed again. Reuse is only applied when the file set is identical to
+//   the cached one, because adding/removing a file can change how existing
+//   imports resolve.
 
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { promises as fsPromises } from 'fs';
 import pLimit from 'p-limit';
-import { CosmosData } from '../types';
+import { CosmosData, CosmosDependency, DependencyLayer } from '../types';
 import { buildExclusionList, shouldExclude } from './exclusionManager';
 import { findGitRepository } from './gitReader';
 import { logger } from '../utils/logger';
 
-const CACHE_SCHEMA_VERSION = 1;
+const CACHE_SCHEMA_VERSION = 2;
 const CACHE_FILENAME = '.cosmos.cache';
 
 // ---------------------------------------------------------------------------
@@ -71,6 +71,10 @@ export interface CosmosCacheData {
   lastKnownGitHead: string | null;
   /** Manifest of all files included in the cache */
   fileManifest: FileManifest;
+  /** Direct dependencies grouped by source file ID (schema v2) */
+  directDependencies: Record<string, CosmosDependency[]>;
+  /** JSON signature of resolution settings (aliases, baseUrl, goModule) at parse time */
+  settingsSignature: string;
   /** The cached cosmos data payload */
   data: CosmosData;
 }
@@ -141,15 +145,28 @@ export async function writeCosmosCache(
   workspaceFolder: vscode.WorkspaceFolder,
   projectId: string,
   data: CosmosData,
-  fingerprint: FingerprintResult
+  fingerprint: FingerprintResult,
+  settingsSignature = ''
 ): Promise<void> {
   const filePath = cacheFilePath(workspaceFolder);
+  const directDependencies: Record<string, CosmosDependency[]> = {};
+  for (const fileId of Object.keys(data.files)) {
+    directDependencies[fileId] = [];
+  }
+  for (const dep of data.dependencies) {
+    if (dep.layer === DependencyLayer.DIRECT) {
+      (directDependencies[dep.sourceId] ??= []).push(dep);
+    }
+  }
+
   const cache: CosmosCacheData = {
     version: CACHE_SCHEMA_VERSION,
     projectId,
     lastFullParse: new Date().toISOString(),
     lastKnownGitHead: fingerprint.gitHead,
     fileManifest: fingerprint.manifest,
+    directDependencies,
+    settingsSignature,
     data,
   };
 
@@ -207,6 +224,48 @@ export function fingerprintsMatch(a: FingerprintResult, b: FingerprintResult): b
     }
   }
   return true;
+}
+
+/**
+ * Selects persisted per-file direct dependencies that can safely be reused:
+ * - the file set must be identical to the cached one (adding/removing files
+ *   can change how existing imports resolve),
+ * - resolution settings must be unchanged,
+ * - the file's size and mtime must match the cached manifest entry.
+ */
+export function selectReusableFileDeps(
+  cache: CosmosCacheData,
+  current: FingerprintResult,
+  settingsSignature: string
+): Record<string, CosmosDependency[]> | undefined {
+  if (!cache.directDependencies || cache.settingsSignature !== settingsSignature) {
+    return undefined;
+  }
+  const cachedIds = Object.keys(cache.directDependencies);
+  const currentIds = Object.keys(current.manifest);
+  if (cachedIds.length !== currentIds.length) {
+    return undefined;
+  }
+  const currentSet = new Set(currentIds);
+  for (const id of cachedIds) {
+    if (!currentSet.has(id) || !current.manifest[id]) {
+      return undefined;
+    }
+  }
+  const reusable: Record<string, CosmosDependency[]> = {};
+  for (const id of cachedIds) {
+    const cachedEntry = cache.fileManifest[id];
+    const currentEntry = current.manifest[id];
+    if (
+      cachedEntry &&
+      currentEntry &&
+      cachedEntry.size === currentEntry.size &&
+      cachedEntry.mtimeMs === currentEntry.mtimeMs
+    ) {
+      reusable[id] = cache.directDependencies[id];
+    }
+  }
+  return reusable;
 }
 
 /**

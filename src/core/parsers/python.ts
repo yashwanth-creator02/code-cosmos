@@ -6,6 +6,7 @@ import {
 } from '../../types';
 import { LanguageParser, ParserContext, createDirectDependency } from './types';
 import { resolveImport, getPosition } from './utils';
+import { PYTHON_COMMENTS, stripComments } from './sanitize';
 
 /**
  * Parser for Python files to extract import dependencies.
@@ -22,10 +23,11 @@ export class PythonParser implements LanguageParser {
   parse(context: ParserContext): CosmosDependency[] {
     const { content, fileId, settings, normalizedFileIds } = context;
     const deps: CosmosDependency[] = [];
+    const scannable = stripComments(content, PYTHON_COMMENTS);
     const pyRegex = /(?:^\s*from\s+([\w.]+)\s+import|^\s*import\s+([\w.]+))/gm;
 
     let match: RegExpExecArray | null;
-    while ((match = pyRegex.exec(content)) !== null) {
+    while ((match = pyRegex.exec(scannable)) !== null) {
       const importPath = match[1] || match[2];
       if (!importPath) {
         continue;

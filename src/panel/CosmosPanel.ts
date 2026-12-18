@@ -308,7 +308,10 @@ export class CosmosPanel implements vscode.WebviewViewProvider {
       return cosmosData.preferences;
     } catch {
       // Fall back to globalState for users migrating from 0.1.x
-      return this.context.globalState.get<SettingsState>('cosmosSettings', DEFAULT_SETTINGS);
+      return {
+        ...DEFAULT_SETTINGS,
+        ...this.context.globalState.get<SettingsState>('cosmosSettings', DEFAULT_SETTINGS),
+      };
     }
   }
 

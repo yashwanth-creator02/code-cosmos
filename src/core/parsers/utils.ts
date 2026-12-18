@@ -122,6 +122,11 @@ export function tryResolveCandidate(
     }
   }
 
+  const pythonPackage = normalizedFileIds[`${normalized}/__init__.py`];
+  if (pythonPackage) {
+    return pythonPackage;
+  }
+
   for (const ext of DEPENDENCY_EXTENSIONS) {
     const barrel = normalizedFileIds[`${normalized}/index${ext}`];
     if (barrel) {
@@ -253,11 +258,17 @@ export function resolveImport(
 
   for (const [alias, target] of Object.entries(settings.aliases)) {
     const aliasBase = normalizePath(alias);
-    const targetBase = normalizePath(target);
     const aliasRest = resolveAliasRest(normalizedImport, aliasBase);
+    if (aliasRest === null) {
+      continue;
+    }
 
-    if (aliasRest !== null) {
-      const aliasResolved = applyAliasTarget(targetBase, aliasRest);
+    const targets = Array.isArray(target) ? target : [target];
+    for (const targetPath of targets) {
+      const targetBase = normalizePath(targetPath);
+      const aliasResolved = normalizePath(
+        path.posix.normalize(applyAliasTarget(targetBase, aliasRest))
+      );
       const resolved = tryResolveDecoratedCandidate(aliasResolved, normalizedFileIds);
       if (resolved) {
         return {
@@ -291,7 +302,7 @@ export function resolveImport(
     return null;
   }
 
-  const normalizedCandidate = normalizePath(baseCandidate);
+  const normalizedCandidate = normalizePath(path.posix.normalize(baseCandidate));
   const resolved = tryResolveDecoratedCandidate(normalizedCandidate, normalizedFileIds);
   if (resolved) {
     return {
